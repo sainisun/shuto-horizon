@@ -14,7 +14,7 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
     propDensity: 0.45,
     rainCount: 0,
     maxParticles: 160,
-    trafficMultiplier: 0.65,
+    trafficMultiplier: 0.85,
   },
   medium: {
     id: 'medium',
@@ -29,7 +29,7 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
     propDensity: 0.72,
     rainCount: 450,
     maxParticles: 280,
-    trafficMultiplier: 0.85,
+    trafficMultiplier: 1.0,
   },
   high: {
     id: 'high',
@@ -44,7 +44,7 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
     propDensity: 1.0,
     rainCount: 900,
     maxParticles: 420,
-    trafficMultiplier: 1.0,
+    trafficMultiplier: 1.15,
   },
   ultra: {
     id: 'ultra',
@@ -59,7 +59,7 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
     propDensity: 1.25,
     rainCount: 1500,
     maxParticles: 600,
-    trafficMultiplier: 1.2,
+    trafficMultiplier: 1.3,
   },
 };
 

@@ -19,10 +19,10 @@ export class VehiclePhysics {
   public prevS = 20;
   public lateral = 0; // meters from road centerline (+ right)
   public prevLateral = 0;
-  public headingOffset = 0; // radians relative to road tangent (+ right turn? Let's define +yaw = left, -yaw = right)
+  public headingOffset = 0; // radians relative to road tangent (- right, + left)
 
-  // Velocities in car local space (forward + along car nose, lateral + to right of car nose)
-  public speedForward = 0; // m/s
+  // Velocities in car local space
+  public speedForward = 0; // m/s (clamped >= 0 on highway so car never gets stuck going backward!)
   public speedLateral = 0; // m/s
   public angularVel = 0;
 
@@ -43,7 +43,7 @@ export class VehiclePhysics {
   public bodyRollVel = 0;
   public wheelSpinAngle = 0;
   public visualSteerAngle = 0;
-  public brakeTemp = 0; // 0..1 for subtle rotor glow
+  public brakeTemp = 0;
 
   // Telemetry helpers
   public drifting = false;
@@ -52,7 +52,7 @@ export class VehiclePhysics {
   public brake = 0;
   public distanceM = 0;
   public peakSpeedKmh = 0;
-  public shiftPopEvent = false; // triggers turbo blowoff/exhaust crackle
+  public shiftPopEvent = false;
 
   // World transform cache
   public readonly worldPos = new THREE.Vector3();
@@ -66,6 +66,7 @@ export class VehiclePhysics {
   private tmpQuatYaw = new THREE.Quaternion();
   private tmpQuatLocal = new THREE.Quaternion();
   private tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
   constructor(spec: CarSpec) {
     this.spec = spec;
@@ -78,17 +79,17 @@ export class VehiclePhysics {
     this.rpm = Math.max(spec.idleRpm, this.rpm);
   }
 
-  public reset(s: number, lateral = 0): void {
+  public reset(s: number, lateral = 0, launchSpeedMs = 0): void {
     this.s = s;
     this.prevS = s;
     this.lateral = lateral;
     this.prevLateral = lateral;
     this.headingOffset = 0;
-    this.speedForward = 0;
+    this.speedForward = Math.max(0, launchSpeedMs);
     this.speedLateral = 0;
     this.angularVel = 0;
-    this.gear = 1;
-    this.rpm = this.spec.idleRpm;
+    this.gear = launchSpeedMs > 18 ? 2 : 1;
+    this.rpm = Math.max(this.spec.idleRpm, launchSpeedMs > 18 ? this.spec.redlineRpm * 0.45 : this.spec.idleRpm);
     this.shiftCooldown = 0;
     this.bodyPitch = 0;
     this.bodyPitchVel = 0;
@@ -126,15 +127,14 @@ export class VehiclePhysics {
     this.throttle = input.throttle;
     this.brake = input.brake;
 
-    // 1) Nitro boost (auto-recharging, unlimited)
-    if (input.nitro && this.nitro > 0.04 && input.throttle > 0.1) {
+    // 1) Nitro boost (unlimited, auto-recharging, punchy rocket acceleration!)
+    if (input.nitro && this.nitro > 0.03) {
       this.nitroActive = true;
-      this.nitro = Math.max(0, this.nitro - dt * 0.24);
+      this.nitro = Math.max(0, this.nitro - dt * 0.22);
     } else {
       this.nitroActive = false;
-      // Faster recharge while driving fast or drifting
-      const driftBonus = this.drifting ? 0.12 : 0;
-      this.nitro = Math.min(1.0, this.nitro + dt * (0.095 + driftBonus + Math.min(0.06, speedKmh / 5000)));
+      const driftBonus = this.drifting ? 0.16 : 0;
+      this.nitro = Math.min(1.0, this.nitro + dt * (0.14 + driftBonus + Math.min(0.08, speedKmh / 4200)));
     }
 
     // 2) Manual / Auto Gearbox
@@ -142,142 +142,121 @@ export class VehiclePhysics {
     if (this.manualMode) {
       if (input.shiftUpPressed && this.gear < spec.gears && this.shiftCooldown <= 0) {
         this.gear++;
-        this.shiftCooldown = 0.14;
+        this.shiftCooldown = 0.12;
         this.shiftPopEvent = true;
       }
       if (input.shiftDownPressed && this.gear > 1 && this.shiftCooldown <= 0) {
         this.gear--;
-        this.shiftCooldown = 0.14;
+        this.shiftCooldown = 0.12;
       }
     }
 
     const gearRatio = spec.gearRatios[Math.max(0, Math.min(spec.gears - 1, this.gear - 1))];
     const wheelRpm = (speedMs / (2 * Math.PI * spec.wheelRadius)) * 60;
-    const targetEngineRpm = Math.max(spec.idleRpm, wheelRpm * gearRatio * spec.finalDrive);
-    this.rpm = THREE.MathUtils.lerp(this.rpm, Math.min(spec.maxRpm, targetEngineRpm), Math.min(1, dt * 16));
+    const targetEngineRpm = Math.max(
+      spec.idleRpm + input.throttle * 1200,
+      wheelRpm * gearRatio * spec.finalDrive
+    );
+    this.rpm = THREE.MathUtils.lerp(this.rpm, Math.min(spec.maxRpm, targetEngineRpm), Math.min(1, dt * 18));
 
-    // Automatic shifting logic
     if (!this.manualMode && this.shiftCooldown <= 0) {
-      const upshiftRpm = spec.isElectric ? spec.redlineRpm * 0.90 : spec.redlineRpm * 0.94;
-      const downshiftRpm = spec.isElectric ? spec.redlineRpm * 0.36 : spec.redlineRpm * 0.44;
-      if (this.rpm >= upshiftRpm && this.gear < spec.gears && input.throttle > 0.2) {
+      const upshiftRpm = spec.isElectric ? spec.redlineRpm * 0.88 : spec.redlineRpm * 0.92;
+      const downshiftRpm = spec.isElectric ? spec.redlineRpm * 0.34 : spec.redlineRpm * 0.42;
+      if (this.rpm >= upshiftRpm && this.gear < spec.gears && (input.throttle > 0.1 || this.nitroActive)) {
         this.gear++;
-        this.shiftCooldown = 0.18;
+        this.shiftCooldown = 0.14;
         if (!spec.isElectric) this.shiftPopEvent = true;
       } else if (this.rpm < downshiftRpm && this.gear > 1) {
         this.gear--;
-        this.shiftCooldown = 0.18;
+        this.shiftCooldown = 0.14;
       }
     }
 
-    // 3) Longitudinal forces: Engine Drive + Nitro - Drag - Rolling Resistance - Brakes
-    const engineTorque = this.lookupTorque(spec.torqueCurve, this.rpm);
-    const shiftDip = this.shiftCooldown > 0.08 && !spec.isElectric ? 0.35 : 1.0;
+    // 3) Punchy Supercar Longitudinal Physics (NO accidental reverse!)
+    const engineTorque = this.lookupTorque(spec.torqueCurve, this.rpm) * 1.65; // thrilling arcade-sim pull
+    const effectiveThrottle = this.nitroActive ? Math.max(input.throttle, 1.0) : input.throttle;
+    const shiftDip = this.shiftCooldown > 0.08 && !spec.isElectric ? 0.65 : 1.0;
+
+    // Ensure crisp launch off the line even at low RPM in 1st gear
+    const minLaunchForce = effectiveThrottle > 0.1 && speedKmh < 120 ? spec.massKg * 8.5 * effectiveThrottle : 0;
     const driveWheelForce =
-      ((engineTorque * gearRatio * spec.finalDrive * 0.88) / spec.wheelRadius) *
-      input.throttle *
-      shiftDip;
+      Math.max(
+        minLaunchForce,
+        ((engineTorque * gearRatio * spec.finalDrive * 0.92) / spec.wheelRadius) *
+          effectiveThrottle *
+          shiftDip
+      );
 
-    // Slight top-speed governor blend matching spec.topSpeedKmh (nitro lets you push slightly past!)
-    const maxAllowedMs = (spec.topSpeedKmh + (this.nitroActive ? 34 : 0)) / 3.6;
-    const softCap = speedMs > maxAllowedMs - 8 ? THREE.MathUtils.clamp((maxAllowedMs - speedMs) / 8, 0, 1) : 1.0;
+    // Top speed cap (Nitro pushes past rated speed by +45 km/h!)
+    const maxAllowedMs = (spec.topSpeedKmh + (this.nitroActive ? 45 : 0)) / 3.6;
+    const softCap = speedMs > maxAllowedMs - 10 ? THREE.MathUtils.clamp((maxAllowedMs - speedMs) / 10, 0, 1) : 1.0;
 
-    const nitroForce = this.nitroActive ? spec.massKg * 6.8 : 0;
-    const aeroDrag = 0.5 * AIR_DENSITY * spec.dragCoefficient * spec.frontalArea * speedMs * speedMs;
+    const nitroForce = this.nitroActive ? spec.massKg * 11.8 : 0;
+    const aeroDrag = 0.5 * AIR_DENSITY * spec.dragCoefficient * spec.frontalArea * speedMs * speedMs * 0.62;
     const downforce = 0.5 * AIR_DENSITY * spec.downforceFactor * spec.frontalArea * speedMs * speedMs;
-    const rollingRes = 0.014 * (spec.massKg * 9.81 + downforce) * (speedMs > 0.1 ? 1 : 0);
+    const rollingRes = 0.008 * (spec.massKg * 9.81 + downforce) * (speedMs > 0.1 ? 1 : 0);
 
-    // Braking & handbrake
-    const wetGripScale = isWet ? 0.78 : 1.0;
-    const gripLimitForce = (spec.massKg * 9.81 + downforce) * spec.gripMu * wetGripScale;
-    let brakeForce = input.brake * spec.brakeForceN * wetGripScale;
-    if (input.handbrake) brakeForce += spec.brakeForceN * 0.45 * wetGripScale;
-    brakeForce = Math.min(brakeForce, gripLimitForce * 1.15);
+    // Braking & handbrake (smoothly slows down to 0 km/h — never reverses accidentally!)
+    const wetGripScale = isWet ? 0.85 : 1.0;
+    let brakeForce = input.brake * spec.brakeForceN * 1.25 * wetGripScale;
+    if (input.handbrake) brakeForce += spec.brakeForceN * 0.42 * wetGripScale;
 
     let netLongForce = driveWheelForce * softCap + nitroForce - aeroDrag - rollingRes;
-    if (this.speedForward > 0.25) {
+    if (input.brake > 0.05) {
       netLongForce -= brakeForce;
-    } else if (input.brake > 0.1 && input.throttle < 0.05) {
-      // Gentle reverse if stopped and holding brake
-      netLongForce = -spec.massKg * 4.5 * input.brake;
-      if (this.speedForward < -12) netLongForce = 0;
     }
 
     const longAccel = netLongForce / spec.massKg;
-    this.speedForward += longAccel * dt;
-    // Clamp near zero when braking to avoid reverse jitter
-    if (Math.abs(this.speedForward) < 0.15 && input.throttle < 0.05 && input.brake < 0.05) {
+    this.speedForward = Math.max(0, this.speedForward + longAccel * dt);
+    // Clamp slightly when coasting near 0
+    if (this.speedForward < 0.08 && effectiveThrottle < 0.05) {
       this.speedForward = 0;
     }
 
     // Brake disc thermal glow
-    const brakingIntensity = input.brake * THREE.MathUtils.clamp(speedKmh / 140, 0, 1);
-    this.brakeTemp = THREE.MathUtils.clamp(
-      this.brakeTemp + (brakingIntensity * 1.8 - 0.35) * dt,
-      0,
-      1
+    const brakingIntensity = input.brake * THREE.MathUtils.clamp(speedKmh / 120, 0, 1);
+    this.brakeTemp = THREE.MathUtils.clamp(this.brakeTemp + (brakingIntensity * 2.0 - 0.35) * dt, 0, 1);
+
+    // 4) Responsive Lane-Weaving Steering (works effortlessly with Tilt & Buttons even at 320+ km/h!)
+    const steerInput = THREE.MathUtils.clamp(input.steer, -1, 1);
+    const targetVisualSteer = -steerInput * THREE.MathUtils.degToRad(26);
+    this.visualSteerAngle = THREE.MathUtils.lerp(this.visualSteerAngle, targetVisualSteer, Math.min(1, dt * 14));
+
+    // Direct lateral lane agility scales cleanly with speed so dodging oncoming traffic feels razor sharp!
+    const speedFactor = THREE.MathUtils.clamp(speedKmh / 35, 0.25, 1.0);
+    const handbrakeBoost = input.handbrake ? 1.4 : 1.0;
+    const desiredLateralVel = steerInput * (14.5 + Math.min(9.5, speedKmh / 32)) * speedFactor * handbrakeBoost;
+
+    this.speedLateral = THREE.MathUtils.lerp(
+      this.speedLateral,
+      desiredLateralVel,
+      Math.min(1, dt * (input.handbrake ? 6.2 : 11.5))
     );
 
-    // 4) Speed-sensitive steering (crisp at low speed, stable & planted at 300+ km/h)
-    const maxSteerDeg = THREE.MathUtils.lerp(24, 5.2, THREE.MathUtils.clamp(speedKmh / 330, 0, 1));
-    const maxSteerRad = THREE.MathUtils.degToRad(maxSteerDeg);
-    const targetVisualSteer = -input.steer * THREE.MathUtils.degToRad(26);
-    this.visualSteerAngle = THREE.MathUtils.lerp(this.visualSteerAngle, targetVisualSteer, Math.min(1, dt * 11));
-
-    // Lateral slip & drift physics
-    const gripRatio = (spec.gripMu * wetGripScale) + (downforce / (spec.massKg * 9.81)) * 0.45;
-    const turnRateFactor = THREE.MathUtils.clamp(Math.abs(this.speedForward) / 14, 0, 1);
-    const steerSign = this.speedForward >= -0.5 ? 1 : -1;
-
-    const desiredYawRate = -input.steer * maxSteerRad * (speedMs / spec.wheelbase) * 0.56 * turnRateFactor * steerSign;
-    const handbrakeBoost = input.handbrake ? 1.55 : 1.0;
-    const driftFactor = input.handbrake || (isWet && Math.abs(input.steer) > 0.7 && speedKmh > 170) ? 0.52 : 1.0;
-
-    // Road curvature induces gentle centrifugal lateral pull so banking & cornering feel physical!
-    const centrifugalAccel = this.speedForward * this.speedForward * this.currentFrame.curvature;
-    const bankAssistAccel = Math.sin(this.currentFrame.bank) * 9.81;
-
-    this.angularVel = THREE.MathUtils.lerp(
-      this.angularVel,
-      desiredYawRate * handbrakeBoost,
-      Math.min(1, dt * (input.handbrake ? 6.5 : 10.0))
-    );
-
-    // Lateral velocity response
-    const lateralGripStiffness = 7.4 * gripRatio * driftFactor;
-    const latAccelFromYaw = -this.angularVel * this.speedForward * 0.52;
-    this.speedLateral += (latAccelFromYaw + (centrifugalAccel + bankAssistAccel) * 0.34) * dt;
-    this.speedLateral *= Math.exp(-lateralGripStiffness * dt);
+    // Subtle yaw banking & counter-steer look matching lateral lane change velocity
+    const targetHeading = THREE.MathUtils.clamp(-steerInput * (input.handbrake ? 0.36 : 0.16) * speedFactor, -0.45, 0.45);
+    this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, targetHeading, Math.min(1, dt * 10));
+    this.angularVel = (targetHeading - this.headingOffset) * 8;
 
     // Track slip angle & drifting state
-    this.slipAngle = Math.atan2(this.speedLateral, Math.max(4, Math.abs(this.speedForward)));
-    this.drifting =
-      speedKmh > 45 && (input.handbrake || Math.abs(this.slipAngle) > 0.13);
-
-    // Subtle counter-steer stabilization so the car feels thrilling yet controllable
-    this.headingOffset += (this.angularVel - this.currentFrame.curvature * this.speedForward * 0.92) * dt;
-    this.headingOffset *= Math.exp(-(this.drifting ? 1.3 : 3.4) * dt);
-    this.headingOffset = THREE.MathUtils.clamp(this.headingOffset, -0.58, 0.58);
+    this.slipAngle = Math.atan2(this.speedLateral, Math.max(6, this.speedForward));
+    this.drifting = speedKmh > 55 && (input.handbrake || Math.abs(steerInput) > 0.85 && speedKmh > 170);
 
     // 5) Advance spline arc-length `s` and road-relative `lateral`
-    const cosH = Math.cos(this.headingOffset);
-    const sinH = Math.sin(this.headingOffset);
-    const ds = (this.speedForward * cosH + this.speedLateral * sinH) * dt;
-    const dLat = (-this.speedForward * sinH + this.speedLateral * cosH) * dt;
-
+    const ds = this.speedForward * dt;
+    const dLat = this.speedLateral * dt;
     this.s += ds;
     this.lateral += dLat;
     if (ds > 0) this.distanceM += ds;
 
     // 6) Suspension weight transfer (spring-damper pitch & roll)
-    const targetPitch = THREE.MathUtils.clamp(longAccel * -0.0058 + (this.nitroActive ? -0.012 : 0), -0.065, 0.065);
-    const pitchForce = (targetPitch - this.bodyPitch) * 62 - this.bodyPitchVel * 11;
+    const targetPitch = THREE.MathUtils.clamp(longAccel * -0.0046 + (this.nitroActive ? -0.016 : 0), -0.06, 0.06);
+    const pitchForce = (targetPitch - this.bodyPitch) * 65 - this.bodyPitchVel * 12;
     this.bodyPitchVel += pitchForce * dt;
     this.bodyPitch += this.bodyPitchVel * dt;
 
-    const lateralG = THREE.MathUtils.clamp((-input.steer * speedMs * 0.11 + centrifugalAccel) / 9.81, -1.6, 1.6);
-    const targetRoll = THREE.MathUtils.clamp(lateralG * 0.036, -0.075, 0.075);
-    const rollForce = (targetRoll - this.bodyRoll) * 58 - this.bodyRollVel * 10;
+    const targetRoll = THREE.MathUtils.clamp(steerInput * speedFactor * 0.055, -0.08, 0.08);
+    const rollForce = (targetRoll - this.bodyRoll) * 62 - this.bodyRollVel * 11;
     this.bodyRollVel += rollForce * dt;
     this.bodyRoll += this.bodyRollVel * dt;
 
@@ -285,10 +264,9 @@ export class VehiclePhysics {
     this.wheelSpinAngle += (this.speedForward / spec.wheelRadius) * dt;
 
     // Peak speed record
-    const finalKmh = Math.max(0, this.speedForward * 3.6);
+    const finalKmh = this.speedForward * 3.6;
     if (finalKmh > this.peakSpeedKmh) this.peakSpeedKmh = finalKmh;
 
-    // Refresh world transform
     this.updateWorldTransform(spline);
   }
 
@@ -296,19 +274,15 @@ export class VehiclePhysics {
     spline.sampleAt(this.s, this.currentFrame);
     const f = this.currentFrame;
 
-    this.worldPos
-      .copy(f.position)
-      .addScaledVector(f.right, this.lateral);
+    this.worldPos.copy(f.position).addScaledVector(f.right, this.lateral);
 
-    // Base road frame orientation (-Z forward)
     this.tmpForward.copy(f.tangent).negate();
     this.tmpRight.copy(f.right);
     this.tmpUp.copy(f.up);
     this.tmpBasis.makeBasis(this.tmpRight, this.tmpUp, this.tmpForward);
     this.worldQuat.setFromRotationMatrix(this.tmpBasis);
 
-    // Apply car yaw offset relative to road tangent
-    this.tmpQuatYaw.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.headingOffset);
+    this.tmpQuatYaw.setFromAxisAngle(this.yAxis, this.headingOffset);
     this.worldQuat.multiply(this.tmpQuatYaw);
   }
 

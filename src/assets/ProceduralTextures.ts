@@ -174,28 +174,32 @@ export class ProceduralTextures {
       aCtx.fillRect(rightEdge + 14, y, 12, 8);
     }
 
-    // Center & lane dividers (amber inner line for Japanese expressway authenticity on 4+ lanes)
+    // Center double-yellow median separating ONCOMING left lanes from SAME-DIRECTION right lanes
+    const oncomingSplit = lanes >= 4 ? 2 : 1;
     for (let i = 1; i < lanes; i++) {
       const lx = Math.floor(w * (shoulderRatio + (usableW * i) / lanes));
-      const isCenter = lanes % 2 === 0 && i === lanes / 2;
-      aCtx.fillStyle = isCenter ? '#e6a83a' : '#e8edf5';
-      if (isCenter && lanes === 4) {
-        // Dashed double-feeling Japanese expressway lane line
-        for (let y = 0; y < h; y += 128) {
-          aCtx.fillRect(lx - 4, y + 18, 8, 72);
+      const isMedian = i === oncomingSplit;
+      if (isMedian) {
+        aCtx.fillStyle = '#f2b705';
+        aCtx.fillRect(lx - 9, 0, 6, h);
+        aCtx.fillRect(lx + 3, 0, 6, h);
+        rCtx.fillStyle = '#707070';
+        rCtx.fillRect(lx - 9, 0, 18, h);
+        eCtx.fillStyle = '#ffaa22';
+        for (let y = 32; y < h; y += 64) {
+          eCtx.fillRect(lx - 3, y - 4, 6, 8);
         }
       } else {
+        aCtx.fillStyle = '#e8edf5';
         for (let y = 0; y < h; y += 128) {
           aCtx.fillRect(lx - 4, y + 16, 8, 68);
         }
-      }
-      // Reflective cat's-eye studs
-      const studColor = isCenter ? '#ffae38' : '#d8f0ff';
-      for (let y = 64; y < h; y += 128) {
-        eCtx.fillStyle = studColor;
-        eCtx.fillRect(lx - 3, y - 5, 6, 10);
-        aCtx.fillStyle = '#ffffff';
-        aCtx.fillRect(lx - 3, y - 4, 6, 8);
+        for (let y = 64; y < h; y += 128) {
+          eCtx.fillStyle = '#d8f0ff';
+          eCtx.fillRect(lx - 3, y - 5, 6, 10);
+          aCtx.fillStyle = '#ffffff';
+          aCtx.fillRect(lx - 3, y - 4, 6, 8);
+        }
       }
     }
 

@@ -41,9 +41,9 @@ const CARS = carsJson as unknown as CarSpec[];
 const FIXED_DT = 1 / 120;
 const TRAFFIC_BASE_COUNTS: Record<TrafficDensity, number> = {
   empty: 0,
-  light: 12,
-  medium: 22,
-  heavy: 34,
+  light: 18,
+  medium: 32,
+  heavy: 46,
 };
 const TRAFFIC_LABELS: Record<TrafficDensity, string> = {
   empty: 'FREE',
@@ -529,7 +529,9 @@ export class GameEngine {
     this.lastSavedDistanceKm = 0;
     this.physics.distanceM = 0;
     this.physics.peakSpeedKmh = 0;
-    this.physics.reset(24, 0);
+    const safeLane = Math.max(0, this.streamer.config.lanes - 1);
+    const startLat = this.streamer.spline.getLaneOffset(safeLane);
+    this.physics.reset(24, startLat, 24);
     this.physics.updateWorldTransform(this.streamer.spline);
     this.skidMarks.clear();
     this.traffic.seedAround(this.physics.s, this.streamer.spline);
@@ -564,7 +566,9 @@ export class GameEngine {
   }
 
   private resetCar(): void {
-    this.physics.reset(this.physics.s + 6, 0);
+    const safeLane = Math.max(0, this.streamer.config.lanes - 1);
+    const safeLat = this.streamer.spline.getLaneOffset(safeLane);
+    this.physics.reset(this.physics.s + 6, safeLat, 16);
     this.physics.updateWorldTransform(this.streamer.spline);
     this.cameraRig.snapTo(this.camera, this.physics, this.vehicleRig);
     this.skidMarks.clear();
@@ -585,14 +589,21 @@ export class GameEngine {
 
   private sampleInput(): void {
     const t = this.touchControls.state;
-    const up = this.keys.has('KeyW') || this.keys.has('ArrowUp') || t.gas;
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
     const down = this.keys.has('KeyS') || this.keys.has('ArrowDown') || t.brake;
+    const manualUp = this.keys.has('KeyW') || this.keys.has('ArrowUp') || t.gas;
+    const up = manualUp || (isTouch && t.autoGas && !down);
+
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || t.left;
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') || t.right;
+    const buttonSteer = (right ? 1 : 0) - (left ? 1 : 0);
+
+    // Combine tilt steering cleanly with manual button/key override
+    const rawSteer = buttonSteer !== 0 ? buttonSteer : t.tiltEnabled ? t.tiltSteer : 0;
 
     this.input.throttle = up ? 1 : 0;
     this.input.brake = down ? 1 : 0;
-    this.input.steer = (right ? 1 : 0) - (left ? 1 : 0);
+    this.input.steer = THREE.MathUtils.clamp(rawSteer, -1, 1);
     this.input.handbrake = this.keys.has('Space') || t.drift;
     this.input.nitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || t.nitro;
     this.input.shiftUpPressed = this.shiftUpQueue;
