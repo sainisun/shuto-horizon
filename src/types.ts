@@ -1,11 +1,21 @@
-export type HighwayId = 'shuto' | 'wangan' | 'hakone' | 'osaka';
-export type CarId = 'kuroha_gtr' | 'apex_v12' | 'valkyrie_r' | 'solar_evx';
-export type WeatherMode = 'day' | 'sunset' | 'night' | 'night_rain';
+export type HighwayId = 'shuto' | 'wangan' | 'hakone' | 'green_valley' | 'desert_hot' | 'alpine_snow' | 'osaka';
+export type CarId =
+  | 'veyra_w16'
+  | 'korsara_v12'
+  | 'kuroha_gt'
+  | 'tempesta_v10'
+  | 'voltara_ev'
+  | 'solare_f88'
+  | 'bravura_v8'
+  | 'aetheris_x1';
+export type CarArchetype = 'hyper_curve' | 'wedge_v12' | 'track_gt' | 'jdm_coupe' | 'muscle_gt';
+export type WeatherMode = 'day' | 'sunset' | 'hot_sunny' | 'snow' | 'night' | 'night_rain';
 export type TrafficDensity = 'empty' | 'light' | 'medium' | 'heavy';
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 export type CameraMode = 'chase_near' | 'chase_far' | 'bumper' | 'cockpit';
 export type PaintFinish = 'metallic' | 'matte' | 'pearlescent';
-export type GameMode = 'garage' | 'driving' | 'paused';
+export type GameMode = 'garage' | 'countdown' | 'driving' | 'paused' | 'finished' | 'wrecked';
+export type PlayMode = 'race' | 'freeroam';
 
 export interface TorquePoint {
   rpm: number;
@@ -26,7 +36,10 @@ export interface NodeMapping {
 export interface CarSpec {
   id: CarId;
   name: string;
+  brand: string;
+  archetype: CarArchetype;
   subtitle: string;
+  priceCredits: number; // 0 = unlocked from start
   drivetrain: 'AWD' | 'RWD' | 'FWD';
   isElectric: boolean;
   massKg: number;
@@ -63,11 +76,14 @@ export interface CarSpec {
   };
 }
 
+export type BiomeType = 'city' | 'coastal' | 'mountain_green' | 'desert' | 'snow_alpine';
+
 export interface HighwayConfig {
   id: HighwayId;
   name: string;
   shortName: string;
-  regionJp: string;
+  regionLabel: string;
+  biome: BiomeType;
   description: string;
   lanes: number;
   laneWidth: number;
@@ -81,6 +97,7 @@ export interface HighwayConfig {
   hasSuspensionBridge: boolean;
   hasWater: boolean;
   hasMountains: boolean;
+  hasSnow: boolean;
   hasCherryBlossoms: boolean;
   defaultWeather: WeatherMode;
   recommendedSpeedKmh: number;
@@ -89,6 +106,42 @@ export interface HighwayConfig {
   lampColor: string;
   lampSpacing: number;
   fogDensityScale: number;
+  rampIntervalChunks: number; // speed breakers / jump ramps spacing
+}
+
+export interface LevelConfig {
+  level: number;
+  name: string;
+  cityTag: string;
+  highwayId: HighwayId;
+  weather: WeatherMode;
+  distanceKm: number;
+  rivalCount: number;
+  rivalSkillMin: number; // 0.55..1.02
+  rivalSkillMax: number;
+  trafficDensity: TrafficDensity;
+  rewardCredits: number;
+  rampDensity: 'normal' | 'high';
+  description: string;
+}
+
+export interface RaceResultSummary {
+  level: number;
+  levelName: string;
+  position: number;
+  totalRacers: number;
+  timeSeconds: number;
+  peakSpeedKmh: number;
+  bestJumpM: number;
+  damagePct: number;
+  stars: number; // 0..3
+  baseReward: number;
+  positionBonus: number;
+  jumpBonus: number;
+  cleanBonus: number;
+  totalReward: number;
+  unlockedNextLevel: boolean;
+  newRecord: boolean;
 }
 
 export interface WeatherConfig {
@@ -109,6 +162,9 @@ export interface WeatherConfig {
   exposure: number;
   isNight: boolean;
   isWet: boolean;
+  isSnow: boolean;
+  isHot: boolean;
+  gripMultiplier: number;
   bloomStrength: number;
   bloomThreshold: number;
   bloomRadius: number;
@@ -140,6 +196,15 @@ export interface PaintSelection {
 
 export interface SaveData {
   lifetimeDistanceKm: number;
+  credits: number;
+  unlockedCars: CarId[];
+  unlockedLevel: number; // 1..10
+  selectedLevel: number; // 1..10
+  playMode: PlayMode;
+  levelBestStars: Record<number, number>;
+  levelBestTimes: Record<number, number>;
+  totalWins: number;
+  bestJumpM: number;
   perHighwayTopSpeed: Record<HighwayId, number>;
   bestNearMissStreak: number;
   selectedCar: CarId;
@@ -158,7 +223,7 @@ export interface TelemetrySnapshot {
   rpm: number;
   redlineRpm: number;
   maxRpm: number;
-  gear: number; // 0 = N, -1 = R, 1..7
+  gear: number; // 0 = N, -1 = R, 1..8
   throttle: number;
   brake: number;
   steerAngle: number;
@@ -166,6 +231,10 @@ export interface TelemetrySnapshot {
   nitroActive: boolean;
   drifting: boolean;
   slipAngle: number;
+  airborne: boolean;
+  airHeightM: number;
+  lastJumpM: number;
+  jumpToastTimer: number;
   inTunnel: boolean;
   headlightsOn: boolean;
   distanceKm: number;
@@ -173,16 +242,26 @@ export interface TelemetrySnapshot {
   peakSpeedKmh: number;
   nearMissCount: number;
   nearMissStreak: number;
-  nearMissTimer: number; // display fade timer for combo badge
+  nearMissTimer: number;
   lastNearMissBonus: number;
   manualMode: boolean;
   fps: number;
   damagePct: number;
+  healthPct: number;
   collisionFlash: number;
   cameraMode: CameraMode;
   highwayName: string;
   highwayRegion: string;
   carName: string;
+  playMode: PlayMode;
+  levelNumber: number;
+  levelName: string;
+  raceDistanceKm: number;
+  racePosition: number;
+  totalRacers: number;
+  countdownVal: number; // 3,2,1,0(GO),-1(none)
+  credits: number;
+  weatherLabel: string;
 }
 
 export interface InputState {

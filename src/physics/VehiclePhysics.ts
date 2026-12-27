@@ -3,11 +3,13 @@ import type { CarSpec, InputState, TorquePoint } from '../types';
 import { createEmptyRoadFrame, type RoadFrame, type SplineRoad } from '../world/SplineRoad';
 
 const AIR_DENSITY = 1.225; // kg/m^3
+const GRAVITY = 15.8; // Slightly punchy real-feel gravity so big jumps arc dramatically and land crisply
 
 export interface CollisionEvent {
-  type: 'guardrail' | 'traffic';
+  type: 'guardrail' | 'traffic' | 'rival' | 'landing';
   zone: 'front' | 'rear' | 'left' | 'right';
   intensity: number; // 0..1
+  relSpeedMs: number;
   worldPos: THREE.Vector3;
   normal: THREE.Vector3;
 }
@@ -20,10 +22,23 @@ export class VehiclePhysics {
   public prevS = 20;
   public lateral = 0; // meters from road centerline (+ right)
   public prevLateral = 0;
-  public headingOffset = 0; // radians relative to road tangent (- right, + left)
+  public headingOffset = 0; // radians relative to road tangent
+
+  // Vertical airborne / speed breaker / ramp physics
+  public heightAboveRoad = 0; // meters above road surface
+  public verticalVel = 0; // m/s upward
+  public airborne = false;
+  public airPitch = 0; // pitch angle while flying through the air
+  public airTime = 0;
+  public jumpStartS = 0;
+  public lastJumpDistanceM = 0;
+  public bestJumpDistanceM = 0;
+  public justLandedIntensity = 0;
+  public justLandedDistanceM = 0;
+  public wrecked = false;
 
   // Velocities in car local space
-  public speedForward = 0; // m/s (clamped >= 0 on highway so car never gets stuck going backward!)
+  public speedForward = 0; // m/s
   public speedLateral = 0; // m/s
   public angularVel = 0;
 
@@ -33,7 +48,7 @@ export class VehiclePhysics {
   public shiftCooldown = 0;
   public manualMode = false;
 
-  // Nitro state (unlimited, auto-recharging)
+  // Nitro state
   public nitro = 1.0; // 0..1
   public nitroActive = false;
 
@@ -60,14 +75,20 @@ export class VehiclePhysics {
   public readonly worldQuat = new THREE.Quaternion();
   public readonly currentFrame: RoadFrame = createEmptyRoadFrame();
 
+  private prevRampHeight = 0;
+  private prevRampSlope = 0;
+  private rampLaunchCooldown = 0;
+
   private tmpBasis = new THREE.Matrix4();
   private tmpForward = new THREE.Vector3();
   private tmpRight = new THREE.Vector3();
   private tmpUp = new THREE.Vector3();
   private tmpQuatYaw = new THREE.Quaternion();
+  private tmpQuatPitch = new THREE.Quaternion();
   private tmpQuatLocal = new THREE.Quaternion();
   private tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly yAxis = new THREE.Vector3(0, 1, 0);
+  private readonly xAxis = new THREE.Vector3(1, 0, 0);
 
   constructor(spec: CarSpec) {
     this.spec = spec;
@@ -89,6 +110,19 @@ export class VehiclePhysics {
     this.speedForward = Math.max(0, launchSpeedMs);
     this.speedLateral = 0;
     this.angularVel = 0;
+    this.heightAboveRoad = 0;
+    this.verticalVel = 0;
+    this.airborne = false;
+    this.airPitch = 0;
+    this.airTime = 0;
+    this.jumpStartS = s;
+    this.lastJumpDistanceM = 0;
+    this.justLandedIntensity = 0;
+    this.justLandedDistanceM = 0;
+    this.prevRampHeight = 0;
+    this.prevRampSlope = 0;
+    this.rampLaunchCooldown = 0;
+    this.wrecked = false;
     this.gear = launchSpeedMs > 18 ? 2 : 1;
     this.rpm = Math.max(this.spec.idleRpm, launchSpeedMs > 18 ? this.spec.redlineRpm * 0.45 : this.spec.idleRpm);
     this.shiftCooldown = 0;
@@ -114,10 +148,13 @@ export class VehiclePhysics {
     return curve[curve.length - 1].torque;
   }
 
-  public step(dt: number, input: InputState, spline: SplineRoad, isWet: boolean): void {
+  public step(dt: number, input: InputState, spline: SplineRoad, gripMultiplier = 1.0, controlsLocked = false): void {
     this.prevS = this.s;
     this.prevLateral = this.lateral;
     this.shiftPopEvent = false;
+    this.justLandedIntensity = 0;
+    this.justLandedDistanceM = 0;
+    this.rampLaunchCooldown = Math.max(0, this.rampLaunchCooldown - dt);
 
     spline.sampleAt(this.s, this.currentFrame);
 
@@ -125,22 +162,29 @@ export class VehiclePhysics {
     const speedMs = Math.max(0, this.speedForward);
     const speedKmh = speedMs * 3.6;
 
-    this.throttle = input.throttle;
-    this.brake = input.brake;
+    // 100% Driver-controlled inputs (ZERO autopilot!)
+    const effThrottle = controlsLocked || this.wrecked ? 0 : input.throttle;
+    const effBrake = controlsLocked ? 0 : this.wrecked ? 0.65 : input.brake;
+    const effSteer = controlsLocked || this.wrecked ? 0 : input.steer;
+    const effNitro = !controlsLocked && !this.wrecked && input.nitro;
+    const effHandbrake = !controlsLocked && (this.wrecked || input.handbrake);
 
-    // 1) Nitro boost (unlimited, auto-recharging, punchy rocket acceleration!)
-    if (input.nitro && this.nitro > 0.03) {
+    this.throttle = effThrottle;
+    this.brake = effBrake;
+
+    // 1) Nitro boost
+    if (effNitro && this.nitro > 0.03) {
       this.nitroActive = true;
       this.nitro = Math.max(0, this.nitro - dt * 0.22);
     } else {
       this.nitroActive = false;
-      const driftBonus = this.drifting ? 0.16 : 0;
-      this.nitro = Math.min(1.0, this.nitro + dt * (0.14 + driftBonus + Math.min(0.08, speedKmh / 4200)));
+      const driftBonus = this.drifting ? 0.14 : 0;
+      this.nitro = Math.min(1.0, this.nitro + dt * (0.12 + driftBonus + Math.min(0.06, speedKmh / 4800)));
     }
 
-    // 2) Manual / Auto Gearbox
+    // 2) Manual / Auto Gearbox (transmission shifting only — never drives for you!)
     this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
-    if (this.manualMode) {
+    if (this.manualMode && !controlsLocked && !this.wrecked) {
       if (input.shiftUpPressed && this.gear < spec.gears && this.shiftCooldown <= 0) {
         this.gear++;
         this.shiftCooldown = 0.12;
@@ -155,15 +199,15 @@ export class VehiclePhysics {
     const gearRatio = spec.gearRatios[Math.max(0, Math.min(spec.gears - 1, this.gear - 1))];
     const wheelRpm = (speedMs / (2 * Math.PI * spec.wheelRadius)) * 60;
     const targetEngineRpm = Math.max(
-      spec.idleRpm + input.throttle * 1200,
+      spec.idleRpm + effThrottle * 1400,
       wheelRpm * gearRatio * spec.finalDrive
     );
     this.rpm = THREE.MathUtils.lerp(this.rpm, Math.min(spec.maxRpm, targetEngineRpm), Math.min(1, dt * 18));
 
-    if (!this.manualMode && this.shiftCooldown <= 0) {
+    if (!this.manualMode && this.shiftCooldown <= 0 && !this.airborne) {
       const upshiftRpm = spec.isElectric ? spec.redlineRpm * 0.88 : spec.redlineRpm * 0.92;
       const downshiftRpm = spec.isElectric ? spec.redlineRpm * 0.34 : spec.redlineRpm * 0.42;
-      if (this.rpm >= upshiftRpm && this.gear < spec.gears && (input.throttle > 0.1 || this.nitroActive)) {
+      if (this.rpm >= upshiftRpm && this.gear < spec.gears && (effThrottle > 0.1 || this.nitroActive)) {
         this.gear++;
         this.shiftCooldown = 0.14;
         if (!spec.isElectric) this.shiftPopEvent = true;
@@ -173,75 +217,78 @@ export class VehiclePhysics {
       }
     }
 
-    // 3) Punchy Supercar Longitudinal Physics (NO accidental reverse!)
-    const engineTorque = this.lookupTorque(spec.torqueCurve, this.rpm) * 1.65; // thrilling arcade-sim pull
-    const effectiveThrottle = this.nitroActive ? Math.max(input.throttle, 1.0) : input.throttle;
+    // 3) Longitudinal Physics (Zero drive traction while airborne!)
+    const tractionScale = this.airborne ? 0.0 : THREE.MathUtils.clamp(gripMultiplier, 0.65, 1.1);
+    const engineTorque = this.lookupTorque(spec.torqueCurve, this.rpm) * 1.55;
+    const driveThrottle = this.nitroActive ? Math.max(effThrottle, 1.0) : effThrottle;
     const shiftDip = this.shiftCooldown > 0.08 && !spec.isElectric ? 0.65 : 1.0;
 
-    // Ensure crisp launch off the line even at low RPM in 1st gear
-    const minLaunchForce = effectiveThrottle > 0.1 && speedKmh < 120 ? spec.massKg * 8.5 * effectiveThrottle : 0;
+    const minLaunchForce = driveThrottle > 0.1 && speedKmh < 110 ? spec.massKg * 8.2 * driveThrottle : 0;
     const driveWheelForce =
       Math.max(
         minLaunchForce,
         ((engineTorque * gearRatio * spec.finalDrive * 0.92) / spec.wheelRadius) *
-          effectiveThrottle *
+          driveThrottle *
           shiftDip
-      );
+      ) * tractionScale;
 
-    // Top speed cap (Nitro pushes past rated speed by +45 km/h!)
     const maxAllowedMs = (spec.topSpeedKmh + (this.nitroActive ? 45 : 0)) / 3.6;
     const softCap = speedMs > maxAllowedMs - 10 ? THREE.MathUtils.clamp((maxAllowedMs - speedMs) / 10, 0, 1) : 1.0;
 
-    const nitroForce = this.nitroActive ? spec.massKg * 11.8 : 0;
+    const nitroForce = this.nitroActive && !this.airborne ? spec.massKg * 11.4 * tractionScale : this.nitroActive ? spec.massKg * 2.2 : 0;
     const aeroDrag = 0.5 * AIR_DENSITY * spec.dragCoefficient * spec.frontalArea * speedMs * speedMs * 0.62;
     const downforce = 0.5 * AIR_DENSITY * spec.downforceFactor * spec.frontalArea * speedMs * speedMs;
-    const rollingRes = 0.008 * (spec.massKg * 9.81 + downforce) * (speedMs > 0.1 ? 1 : 0);
+    const rollingRes = this.airborne ? 0 : 0.008 * (spec.massKg * 9.81 + downforce) * (speedMs > 0.1 ? 1 : 0);
 
-    // Braking & handbrake (smoothly slows down to 0 km/h — never reverses accidentally!)
-    const wetGripScale = isWet ? 0.85 : 1.0;
-    let brakeForce = input.brake * spec.brakeForceN * 1.25 * wetGripScale;
-    if (input.handbrake) brakeForce += spec.brakeForceN * 0.42 * wetGripScale;
+    // Braking (only effective on road!)
+    let brakeForce = effBrake * spec.brakeForceN * 1.25 * tractionScale;
+    if (effHandbrake && !this.airborne) brakeForce += spec.brakeForceN * 0.45 * tractionScale;
 
-    let netLongForce = driveWheelForce * softCap + nitroForce - aeroDrag - rollingRes;
-    if (input.brake > 0.05) {
+    // Slight natural engine braking on coasting
+    const coastDrag = !this.airborne && driveThrottle < 0.05 && speedMs > 0.5 ? spec.massKg * 0.65 : 0;
+
+    let netLongForce = driveWheelForce * softCap + nitroForce - aeroDrag - rollingRes - coastDrag;
+    if (effBrake > 0.05) {
       netLongForce -= brakeForce;
     }
 
     const longAccel = netLongForce / spec.massKg;
     this.speedForward = Math.max(0, this.speedForward + longAccel * dt);
-    // Clamp slightly when coasting near 0
-    if (this.speedForward < 0.08 && effectiveThrottle < 0.05) {
+    if (this.speedForward < 0.08 && driveThrottle < 0.05) {
       this.speedForward = 0;
     }
 
     // Brake disc thermal glow
-    const brakingIntensity = input.brake * THREE.MathUtils.clamp(speedKmh / 120, 0, 1);
+    const brakingIntensity = effBrake * THREE.MathUtils.clamp(speedKmh / 120, 0, 1);
     this.brakeTemp = THREE.MathUtils.clamp(this.brakeTemp + (brakingIntensity * 2.0 - 0.35) * dt, 0, 1);
 
-    // 4) Responsive Lane-Weaving Steering (works effortlessly with Tilt & Buttons even at 320+ km/h!)
-    const steerInput = THREE.MathUtils.clamp(input.steer, -1, 1);
+    // 4) Steering Physics (driver controls everything; reduced mid-air steering!)
+    const steerInput = THREE.MathUtils.clamp(effSteer, -1, 1);
     const targetVisualSteer = -steerInput * THREE.MathUtils.degToRad(26);
     this.visualSteerAngle = THREE.MathUtils.lerp(this.visualSteerAngle, targetVisualSteer, Math.min(1, dt * 14));
 
-    // Direct lateral lane agility scales cleanly with speed so dodging oncoming traffic feels razor sharp!
-    const speedFactor = THREE.MathUtils.clamp(speedKmh / 35, 0.25, 1.0);
-    const handbrakeBoost = input.handbrake ? 1.4 : 1.0;
-    const desiredLateralVel = steerInput * (14.5 + Math.min(9.5, speedKmh / 32)) * speedFactor * handbrakeBoost;
+    const speedFactor = THREE.MathUtils.clamp(speedKmh / 35, 0.22, 1.0);
+    if (this.airborne) {
+      // Ballistic flight — keep momentum, only tiny air control
+      this.speedLateral = THREE.MathUtils.lerp(this.speedLateral, steerInput * 1.8, Math.min(1, dt * 0.6));
+      this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, -steerInput * 0.08, Math.min(1, dt * 0.8));
+    } else {
+      const handbrakeBoost = effHandbrake ? 1.38 : 1.0;
+      const gripResponse = THREE.MathUtils.clamp(gripMultiplier, 0.72, 1.05);
+      const desiredLateralVel = steerInput * (14.2 + Math.min(9.0, speedKmh / 34)) * speedFactor * handbrakeBoost * (0.9 + 0.1 * gripResponse);
+      const latLerpRate = effHandbrake ? 4.8 : (11.0 * gripResponse);
+      this.speedLateral = THREE.MathUtils.lerp(
+        this.speedLateral,
+        desiredLateralVel,
+        Math.min(1, dt * latLerpRate)
+      );
+      const targetHeading = THREE.MathUtils.clamp(-steerInput * (effHandbrake ? 0.38 : 0.17) * speedFactor, -0.48, 0.48);
+      this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, targetHeading, Math.min(1, dt * 9.5 * gripResponse));
+      this.angularVel = (targetHeading - this.headingOffset) * 8;
+    }
 
-    this.speedLateral = THREE.MathUtils.lerp(
-      this.speedLateral,
-      desiredLateralVel,
-      Math.min(1, dt * (input.handbrake ? 6.2 : 11.5))
-    );
-
-    // Subtle yaw banking & counter-steer look matching lateral lane change velocity
-    const targetHeading = THREE.MathUtils.clamp(-steerInput * (input.handbrake ? 0.36 : 0.16) * speedFactor, -0.45, 0.45);
-    this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, targetHeading, Math.min(1, dt * 10));
-    this.angularVel = (targetHeading - this.headingOffset) * 8;
-
-    // Track slip angle & drifting state
     this.slipAngle = Math.atan2(this.speedLateral, Math.max(6, this.speedForward));
-    this.drifting = speedKmh > 55 && (input.handbrake || Math.abs(steerInput) > 0.85 && speedKmh > 170);
+    this.drifting = !this.airborne && speedKmh > 52 && (effHandbrake || (gripMultiplier < 0.88 && Math.abs(steerInput) > 0.55 && speedKmh > 130) || (Math.abs(steerInput) > 0.85 && speedKmh > 175));
 
     // 5) Advance spline arc-length `s` and road-relative `lateral`
     const ds = this.speedForward * dt;
@@ -250,21 +297,96 @@ export class VehiclePhysics {
     this.lateral += dLat;
     if (ds > 0) this.distanceM += ds;
 
-    // 6) Suspension weight transfer (spring-damper pitch & roll)
-    const targetPitch = THREE.MathUtils.clamp(longAccel * -0.0046 + (this.nitroActive ? -0.016 : 0), -0.06, 0.06);
-    const pitchForce = (targetPitch - this.bodyPitch) * 65 - this.bodyPitchVel * 12;
+    // 6) TRUE SPEED BREAKER & RAMP LAUNCH / GRAVITY FLIGHT PHYSICS!
+    const rampSample = spline.sampleRampAt(this.s, this.lateral);
+    const groundY = rampSample.height;
+
+    if (!this.airborne) {
+      // Check if driving over a speed breaker crest or off the lip of a jump ramp!
+      const wasOnRamp = this.prevRampHeight > 0.04;
+      const droppedOffRampLip = wasOnRamp && rampSample.height < this.prevRampHeight - 0.15;
+      const hitSpeedBreakerFast = rampSample.ramp?.kind === 'speed_breaker' && this.speedForward > 28 && rampSample.slope > 0.04 && this.rampLaunchCooldown <= 0;
+
+      if (droppedOffRampLip && this.prevRampSlope > 0.05 && this.speedForward > 16) {
+        // LAUNCH OFF RAMP LIP!
+        this.airborne = true;
+        this.verticalVel = THREE.MathUtils.clamp(this.speedForward * Math.max(0.14, this.prevRampSlope * 1.45), 6.5, 23.0);
+        this.heightAboveRoad = this.prevRampHeight;
+        this.airTime = 0;
+        this.jumpStartS = this.s;
+        this.airPitch = THREE.MathUtils.clamp(this.prevRampSlope * 1.65, 0.12, 0.34);
+        this.rampLaunchCooldown = 0.7;
+      } else if (hitSpeedBreakerFast && this.prevRampSlope > 0.08 && rampSample.slope < this.prevRampSlope) {
+        // Speed breaker launches the car straight into the air when crossed fast!
+        const launchVy = THREE.MathUtils.clamp((this.speedForward - 18) * 0.24, 5.2, 16.5);
+        this.airborne = true;
+        this.verticalVel = launchVy;
+        this.heightAboveRoad = Math.max(this.heightAboveRoad, groundY);
+        this.airTime = 0;
+        this.jumpStartS = this.s;
+        this.airPitch = THREE.MathUtils.clamp(launchVy * 0.018, 0.10, 0.28);
+        this.rampLaunchCooldown = 0.65;
+      } else {
+        // Smoothly follow ramp deck height & tilt nose upward while climbing ramp
+        this.heightAboveRoad = groundY;
+        const slopePitch = THREE.MathUtils.clamp(Math.atan(rampSample.slope) * 0.85, -0.18, 0.24);
+        this.airPitch = THREE.MathUtils.lerp(this.airPitch, slopePitch, Math.min(1, dt * 18));
+      }
+    } else {
+      // Ballistic flight under gravity!
+      this.airTime += dt;
+      this.verticalVel -= GRAVITY * dt;
+      this.heightAboveRoad += this.verticalVel * dt;
+
+      // Pitch smoothly follows vertical velocity arc (nose up on rise, nose slightly down on descent)
+      const targetAirPitch = THREE.MathUtils.clamp(this.verticalVel / Math.max(26, this.speedForward * 0.75), -0.26, 0.32);
+      this.airPitch = THREE.MathUtils.lerp(this.airPitch, targetAirPitch, Math.min(1, dt * 4.5));
+
+      // Check landing touchdown!
+      if (this.heightAboveRoad <= groundY && this.verticalVel < 0) {
+        const impactVy = Math.abs(this.verticalVel);
+        this.heightAboveRoad = groundY;
+        this.verticalVel = 0;
+        this.airborne = false;
+
+        const jumpDist = Math.max(0, this.s - this.jumpStartS);
+        this.lastJumpDistanceM = jumpDist;
+        if (jumpDist > this.bestJumpDistanceM) this.bestJumpDistanceM = jumpDist;
+        this.justLandedDistanceM = jumpDist;
+        this.justLandedIntensity = THREE.MathUtils.clamp(impactVy / 18, 0.15, 1.0);
+
+        // Suspension slam compression!
+        this.bodyPitchVel -= this.justLandedIntensity * 1.4;
+        this.airPitch *= 0.2;
+        this.airTime = 0;
+      }
+    }
+
+    this.prevRampHeight = groundY;
+    this.prevRampSlope = rampSample.slope;
+
+    // 7) Suspension weight transfer (spring-damper pitch & roll)
+    const targetPitch = this.airborne
+      ? 0
+      : THREE.MathUtils.clamp(longAccel * -0.0046 + (this.nitroActive ? -0.015 : 0), -0.06, 0.06);
+    const pitchForce = (targetPitch - this.bodyPitch) * 68 - this.bodyPitchVel * 12;
     this.bodyPitchVel += pitchForce * dt;
     this.bodyPitch += this.bodyPitchVel * dt;
 
-    const targetRoll = THREE.MathUtils.clamp(steerInput * speedFactor * 0.055, -0.08, 0.08);
-    const rollForce = (targetRoll - this.bodyRoll) * 62 - this.bodyRollVel * 11;
+    const targetRoll = this.airborne
+      ? 0
+      : THREE.MathUtils.clamp(steerInput * speedFactor * 0.055, -0.08, 0.08);
+    const rollForce = (targetRoll - this.bodyRoll) * 64 - this.bodyRollVel * 11;
     this.bodyRollVel += rollForce * dt;
     this.bodyRoll += this.bodyRollVel * dt;
 
-    // Wheel rotation
-    this.wheelSpinAngle += (this.speedForward / spec.wheelRadius) * dt;
+    // Wheel spin slows slightly in air
+    if (!this.airborne) {
+      this.wheelSpinAngle += (this.speedForward / spec.wheelRadius) * dt;
+    } else {
+      this.wheelSpinAngle += (this.speedForward / spec.wheelRadius) * dt * 0.4;
+    }
 
-    // Peak speed record
     const finalKmh = this.speedForward * 3.6;
     if (finalKmh > this.peakSpeedKmh) this.peakSpeedKmh = finalKmh;
 
@@ -275,7 +397,10 @@ export class VehiclePhysics {
     spline.sampleAt(this.s, this.currentFrame);
     const f = this.currentFrame;
 
-    this.worldPos.copy(f.position).addScaledVector(f.right, this.lateral);
+    this.worldPos
+      .copy(f.position)
+      .addScaledVector(f.right, this.lateral)
+      .addScaledVector(f.up, this.heightAboveRoad);
 
     this.tmpForward.copy(f.tangent).negate();
     this.tmpRight.copy(f.right);
@@ -285,6 +410,8 @@ export class VehiclePhysics {
 
     this.tmpQuatYaw.setFromAxisAngle(this.yAxis, this.headingOffset);
     this.worldQuat.multiply(this.tmpQuatYaw);
+    this.tmpQuatPitch.setFromAxisAngle(this.xAxis, this.airPitch);
+    this.worldQuat.multiply(this.tmpQuatPitch);
   }
 
   public getBodyLocalQuat(): THREE.Quaternion {

@@ -14,6 +14,16 @@ export interface RoadFrame {
   onBridge: boolean;
 }
 
+export interface RoadRamp {
+  kind: 'speed_breaker' | 'jump_ramp';
+  sStart: number;
+  length: number;
+  height: number;
+  lateralCenter: number;
+  halfWidth: number;
+  chunkIndex: number;
+}
+
 export const CHUNK_LENGTH = 50; // meters per chunk
 export const SAMPLE_STEP = 5;   // meters between spline integration steps
 const SAMPLES_PER_CHUNK = CHUNK_LENGTH / SAMPLE_STEP;
@@ -21,22 +31,23 @@ const SAMPLES_PER_CHUNK = CHUNK_LENGTH / SAMPLE_STEP;
 /**
  * Infinite C1-continuous spline highway generator.
  * Integrates smooth deterministic curvature/elevation/banking profiles into cached chunks
- * with zero seams and fast O(1) frame lookups for physics, traffic, and rendering.
+ * with zero seams, deterministic speed breakers & jump ramps, and fast O(1) frame lookups.
  */
 export class SplineRoad {
   public readonly config: HighwayConfig;
+  public rampDensityScale = 1.0; // 1.0 normal, 1.4 high
   private chunkFrames = new Map<number, RoadFrame[]>();
   private tunnelCache = new Map<number, boolean>();
   private bridgeCache = new Map<number, boolean>();
+  private rampCache = new Map<number, RoadRamp[]>();
   private seed: number;
 
-  // Scratch vectors to avoid per-frame allocations
   private lastChunkEnd = new Map<number, { pos: THREE.Vector3; yaw: number; y: number }>();
 
-  constructor(config: HighwayConfig, seed = 42) {
+  constructor(config: HighwayConfig, seed = 42, rampDensityScale = 1.0) {
     this.config = config;
     this.seed = seed;
-    // Pre-generate initial chunks around origin
+    this.rampDensityScale = rampDensityScale;
     for (let i = -4; i <= 26; i++) {
       this.ensureChunk(i);
     }
@@ -51,7 +62,6 @@ export class SplineRoad {
   }
 
   public getLaneOffset(laneIndex: number): number {
-    // laneIndex: 0 = leftmost, lanes-1 = rightmost
     const totalLaneW = this.config.lanes * this.config.laneWidth;
     return -totalLaneW * 0.5 + (laneIndex + 0.5) * this.config.laneWidth;
   }
@@ -62,9 +72,93 @@ export class SplineRoad {
   }
 
   /**
-   * Smooth analytical curvature (rad/m) keeping the road winding in -Z general direction
-   * so players get authentic sweeping S-curves without extreme self-overlapping hairpins.
+   * Returns deterministic speed breakers & jump ramps inside a given chunk.
    */
+  public getRampsForChunk(chunkIndex: number): RoadRamp[] {
+    const cached = this.rampCache.get(chunkIndex);
+    if (cached) return cached;
+
+    const list: RoadRamp[] = [];
+    // Never place ramps right at start line or inside tunnels
+    if (chunkIndex < 5 || this.isChunkTunnel(chunkIndex)) {
+      this.rampCache.set(chunkIndex, list);
+      return list;
+    }
+
+    const baseInterval = Math.max(5, Math.round(this.config.rampIntervalChunks / this.rampDensityScale));
+    const slot = ((chunkIndex % baseInterval) + baseInterval) % baseInterval;
+    if (slot === 0) {
+      const r = this.hash(chunkIndex * 7.13 + 3.1);
+      const isBigJump = r > 0.42;
+      const chunkS = chunkIndex * CHUNK_LENGTH;
+
+      if (isBigJump) {
+        // Sloped highway launch ramp spanning 2 right-side lanes so drivers can choose to hit it or weave around!
+        const usableRight = this.config.lanes >= 5 ? 2 : 1;
+        const laneSpan = Math.max(1, this.config.lanes - usableRight);
+        const targetLane = usableRight + Math.floor(this.hash(chunkIndex * 11.3) * laneSpan);
+        const halfW = this.config.laneWidth * 0.62;
+        const latCenter = THREE.MathUtils.clamp(
+          this.getLaneOffset(targetLane),
+          -this.halfRoadWidth + halfW + 1.0,
+          this.halfRoadWidth - halfW - 1.0
+        );
+        list.push({
+          kind: 'jump_ramp',
+          sStart: chunkS + 10,
+          length: 13.5,
+          height: 1.55,
+          lateralCenter: latCenter,
+          halfWidth: halfW,
+          chunkIndex,
+        });
+      } else {
+        // Full-width yellow/black painted highway speed breaker hump!
+        list.push({
+          kind: 'speed_breaker',
+          sStart: chunkS + 20,
+          length: 4.8,
+          height: 0.42,
+          lateralCenter: 0,
+          halfWidth: this.halfRoadWidth - 0.6,
+          chunkIndex,
+        });
+      }
+    }
+
+    this.rampCache.set(chunkIndex, list);
+    return list;
+  }
+
+  /**
+   * Samples exact ramp elevation & slope (dy/ds) at road coordinate (s, lateral).
+   */
+  public sampleRampAt(s: number, lateral: number): { height: number; slope: number; ramp: RoadRamp | null } {
+    const chunkIndex = Math.floor(s / CHUNK_LENGTH);
+    for (let ci = chunkIndex - 1; ci <= chunkIndex; ci++) {
+      const ramps = this.getRampsForChunk(ci);
+      for (const r of ramps) {
+        if (s >= r.sStart && s <= r.sStart + r.length) {
+          if (Math.abs(lateral - r.lateralCenter) <= r.halfWidth) {
+            const u = (s - r.sStart) / r.length; // 0..1
+            if (r.kind === 'jump_ramp') {
+              // Smooth quadratic up-slope launching skyward right at u=1.0!
+              const height = r.height * Math.pow(u, 1.35);
+              const slope = (r.height * 1.35 * Math.pow(Math.max(0.05, u), 0.35)) / r.length;
+              return { height, slope, ramp: r };
+            } else {
+              // Sinusoidal rounded speed breaker hump
+              const height = r.height * Math.sin(u * Math.PI);
+              const slope = (r.height * Math.PI * Math.cos(u * Math.PI)) / r.length;
+              return { height, slope, ramp: r };
+            }
+          }
+        }
+      }
+    }
+    return { height: 0, slope: 0, ramp: null };
+  }
+
   private evalCurvature(s: number, currentYaw: number): number {
     const c = this.config.curvatureScale;
     const wave1 = Math.sin(s * 0.0052 + 0.7) * 0.0038;
@@ -72,34 +166,48 @@ export class SplineRoad {
     const wave3 = Math.cos(s * 0.0027 - 0.5) * 0.0022;
     let k = (wave1 + wave2 + wave3) * c;
 
-    // Gentle restoring force keeps overall corridor heading roughly North (-Z)
-    // so distant mountain/skyline landmarks and floating-point precision stay crisp.
-    const maxYaw = this.config.id === 'hakone' ? 1.05 : this.config.id === 'wangan' ? 0.42 : 0.78;
+    const maxYaw =
+      this.config.id === 'hakone' || this.config.id === 'alpine_snow'
+        ? 0.92
+        : this.config.id === 'wangan'
+          ? 0.38
+          : 0.72;
     if (Math.abs(currentYaw) > maxYaw * 0.55) {
-      k -= currentYaw * 0.0032;
+      k -= currentYaw * 0.0034;
     }
-    return THREE.MathUtils.clamp(k, -0.0095, 0.0095);
+    return THREE.MathUtils.clamp(k, -0.009, 0.009);
   }
 
   private evalHeight(s: number): number {
     const e = this.config.elevationScale;
-    if (this.config.id === 'hakone') {
-      // Flowing mountain touge climbs and descents
+    if (this.config.id === 'hakone' || this.config.id === 'alpine_snow') {
       return (
-        Math.sin(s * 0.0042) * 16 * e +
-        Math.sin(s * 0.0095 + 1.3) * 6.5 * e +
-        Math.cos(s * 0.0021) * 10 * e
+        Math.sin(s * 0.0042) * 14 * e +
+        Math.sin(s * 0.0095 + 1.3) * 5.8 * e +
+        Math.cos(s * 0.0021) * 9 * e
+      );
+    }
+    if (this.config.id === 'green_valley') {
+      return (
+        6 +
+        Math.sin(s * 0.0038) * 11 * e +
+        Math.sin(s * 0.0085 + 0.9) * 4.5 * e
+      );
+    }
+    if (this.config.id === 'desert_hot') {
+      return (
+        4 +
+        Math.sin(s * 0.0032) * 7.5 * e +
+        Math.cos(s * 0.0074) * 3.0 * e
       );
     }
     if (this.config.id === 'wangan') {
-      // Gentle rise over the grand suspension bridge
       const bridgeCycle = ((s % 1600) + 1600) % 1600;
       const onBridge = bridgeCycle > 350 && bridgeCycle < 1050;
       const bridgeLift = onBridge ? Math.sin(((bridgeCycle - 350) / 700) * Math.PI) * 18 : 0;
       return 12 + bridgeLift + Math.sin(s * 0.0025) * 2.5 * e;
     }
-    // Urban elevated expressway viaduct undulations
-    return 10 + Math.sin(s * 0.0038 + 0.5) * 5.2 * e + Math.sin(s * 0.0082) * 2.4 * e;
+    return 10 + Math.sin(s * 0.0038 + 0.5) * 5.0 * e + Math.sin(s * 0.0082) * 2.2 * e;
   }
 
   public isChunkTunnel(chunkIndex: number): boolean {
@@ -107,11 +215,10 @@ export class SplineRoad {
     const cached = this.tunnelCache.get(chunkIndex);
     if (cached !== undefined) return cached;
 
-    // Group tunnels into clean contiguous runs of `tunnelLength` chunks
     const period = this.config.id === 'osaka' ? 11 : 18;
     const offset = ((chunkIndex % period) + period) % period;
     const groupStart = Math.floor(chunkIndex / period);
-    const active = this.hash(groupStart * 3.7) < (this.config.id === 'osaka' ? 0.85 : 0.7);
+    const active = this.hash(groupStart * 3.7) < (this.config.id === 'osaka' ? 0.85 : 0.65);
     const inTunnel = active && offset >= 2 && offset < 2 + this.config.tunnelLength;
     this.tunnelCache.set(chunkIndex, inTunnel);
     return inTunnel;
@@ -132,7 +239,6 @@ export class SplineRoad {
     const existing = this.chunkFrames.get(chunkIndex);
     if (existing) return existing;
 
-    // Find start state from previous chunk (or integrate forward/backward cleanly)
     let startPos: THREE.Vector3;
     let startYaw: number;
 
@@ -151,7 +257,6 @@ export class SplineRoad {
         startYaw = last.yaw;
       }
     } else {
-      // Negative chunks behind start: extend cleanly straight-ish backward along +Z
       const next = this.ensureChunk(chunkIndex + 1);
       const first = next[0];
       startYaw = 0;
@@ -173,7 +278,6 @@ export class SplineRoad {
       const nextY = this.evalHeight(s + SAMPLE_STEP);
       const pitch = Math.atan2(nextY - y, SAMPLE_STEP);
 
-      // Forward tangent: yaw=0 points toward -Z
       const cosP = Math.cos(pitch);
       const sinP = Math.sin(pitch);
       const tx = -Math.sin(curYaw) * cosP;
@@ -181,14 +285,12 @@ export class SplineRoad {
       const tz = -Math.cos(curYaw) * cosP;
       const tangent = new THREE.Vector3(tx, ty, tz).normalize();
 
-      // Super-elevation bank angle proportional to curvature
       const bank = inTunnel ? 0 : THREE.MathUtils.clamp(-curvature * 14.0 * this.config.bankingScale, -0.14, 0.14);
 
       const flatRight = new THREE.Vector3(Math.cos(curYaw), 0, -Math.sin(curYaw));
       const baseUp = new THREE.Vector3().crossVectors(flatRight, tangent).normalize();
       if (baseUp.y < 0) baseUp.negate();
 
-      // Rotate right and up around tangent by bank angle
       const right = flatRight.clone().applyAxisAngle(tangent, bank).normalize();
       const up = new THREE.Vector3().crossVectors(right, tangent).normalize();
 
@@ -207,7 +309,6 @@ export class SplineRoad {
 
       if (i < SAMPLES_PER_CHUNK) {
         curYaw += curvature * SAMPLE_STEP;
-        // Advance horizontally along forward direction
         curPos.x += -Math.sin(curYaw) * SAMPLE_STEP;
         curPos.z += -Math.cos(curYaw) * SAMPLE_STEP;
       }
@@ -228,13 +329,11 @@ export class SplineRoad {
       if (key < minChunk - 1) {
         this.chunkFrames.delete(key);
         this.lastChunkEnd.delete(key);
+        this.rampCache.delete(key);
       }
     }
   }
 
-  /**
-   * Samples interpolated RoadFrame at arbitrary arc-length s (zero allocations via `out`).
-   */
   public sampleAt(s: number, out: RoadFrame): RoadFrame {
     const chunkIndex = Math.floor(s / CHUNK_LENGTH);
     const frames = this.ensureChunk(chunkIndex);
@@ -260,9 +359,6 @@ export class SplineRoad {
     return out;
   }
 
-  /**
-   * Computes world position & orientation for a car given (s, lateralOffset).
-   */
   public getWorldPoint(s: number, lateral: number, outPos: THREE.Vector3, outFrame?: RoadFrame): void {
     const f = outFrame ?? this.sampleAt(s, createEmptyRoadFrame());
     if (outFrame) this.sampleAt(s, outFrame);

@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import type { CollisionEvent, VehiclePhysics } from './VehiclePhysics';
 import type { SplineRoad } from '../world/SplineRoad';
 import type { TrafficManager } from '../world/TrafficManager';
+import type { RivalManager } from '../world/RivalManager';
 
 /**
  * Anti-tunneling swept collision solver in road-aligned (s, lateral) coordinates.
- * Tests the full swept displacement segment [prevS -> s] against guardrails, same-direction cars,
- * and oncoming head-on traffic OBBs so high-speed vehicles NEVER pass through traffic or walls.
+ * Respects vertical clearance (flying over traffic on huge jumps!) and computes
+ * physics-based impulse intensity from relative velocity for realistic car damage.
  */
 export class CollisionSystem {
   private tmpPos = new THREE.Vector3();
@@ -14,30 +15,32 @@ export class CollisionSystem {
 
   public resolve(
     player: VehiclePhysics,
-    spline: SplineRoad,
+    _spline: SplineRoad,
     traffic: TrafficManager,
+    rivals: RivalManager | null,
     onCollision: (ev: CollisionEvent) => void,
     onNearMiss: (bonus: number) => void
   ): void {
-    const halfRoadW = spline.halfRoadWidth;
+    const halfRoadW = _spline.halfRoadWidth;
     const carHalfW = player.spec.dimensions.width * 0.5;
     const carHalfL = player.spec.dimensions.length * 0.5;
     const wallLimit = halfRoadW - carHalfW - 0.14;
 
-    // 1) Guardrail / Concrete Barrier sliding deflection (never traps the player)
+    // 1) Guardrail / Concrete Barrier sliding deflection
     if (Math.abs(player.lateral) > wallLimit) {
       const side = Math.sign(player.lateral);
       const penetration = Math.abs(player.lateral) - wallLimit;
       player.lateral = side * wallLimit;
 
+      const relLat = Math.abs(player.speedLateral) + Math.abs(player.headingOffset) * player.speedForward * 0.65;
       const impactIntensity = THREE.MathUtils.clamp(
-        (Math.abs(player.speedLateral) + penetration * 8 + Math.abs(player.headingOffset) * 28) / 14,
-        0.15,
-        1.0
+        (relLat + penetration * 9) / 22,
+        0.12,
+        0.92
       );
-      player.headingOffset *= 0.45;
-      player.speedLateral = -side * Math.min(4.0, Math.abs(player.speedLateral) * 0.45 + 1.2);
-      player.speedForward *= 1 - THREE.MathUtils.clamp(0.01 + impactIntensity * 0.03, 0, 0.06);
+      player.headingOffset *= 0.4;
+      player.speedLateral = -side * Math.min(4.2, Math.abs(player.speedLateral) * 0.45 + 1.2);
+      player.speedForward *= 1 - THREE.MathUtils.clamp(0.015 + impactIntensity * 0.08, 0, 0.12);
 
       this.tmpPos.copy(player.worldPos).addScaledVector(player.currentFrame.right, side * carHalfW);
       this.tmpNormal.copy(player.currentFrame.right).multiplyScalar(-side);
@@ -46,12 +49,13 @@ export class CollisionSystem {
         type: 'guardrail',
         zone: side > 0 ? 'right' : 'left',
         intensity: impactIntensity,
+        relSpeedMs: relLat,
         worldPos: this.tmpPos.clone(),
         normal: this.tmpNormal.clone(),
       });
     }
 
-    // 2) Swept Anti-Tunneling Traffic OBB checks (same-direction & oncoming head-on!)
+    // 2) Swept Traffic OBB checks (player can soar right OVER cars during high air jumps!)
     const sMin = Math.min(player.prevS, player.s);
     const sMax = Math.max(player.prevS, player.s);
     const speedKmh = player.getSpeedKmh();
@@ -65,57 +69,59 @@ export class CollisionSystem {
       const lonOverlap = sMax >= v.s - combinedHalfL && sMin <= v.s + combinedHalfL;
       const latDist = Math.abs(player.lateral - v.lateral);
 
-      if (lonOverlap && latDist < combinedHalfW) {
+      // Vertical clearance check: if airborne above roof of traffic vehicle, fly straight over cleanly!
+      const clearedVertically = player.heightAboveRoad > v.height * 0.85;
+
+      if (lonOverlap && latDist < combinedHalfW && !clearedVertically) {
         const side = player.lateral >= v.lateral ? 1 : -1;
 
         if (v.isOncoming) {
-          player.lateral = THREE.MathUtils.clamp(
-            v.lateral + side * (combinedHalfW + 0.35),
-            -wallLimit,
-            wallLimit
-          );
+          const relSpeedMs = player.speedForward + Math.abs(v.speedMs);
+          const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 68, 0.55, 1.0);
+          player.lateral = THREE.MathUtils.clamp(v.lateral + side * (combinedHalfW + 0.35), -wallLimit, wallLimit);
           player.speedLateral = side * 6.5;
-          player.speedForward = Math.max(12, player.speedForward * 0.48);
+          player.speedForward = Math.max(8, player.speedForward * 0.38);
 
           onCollision({
             type: 'traffic',
             zone: 'front',
-            intensity: 0.95,
+            intensity: impactIntensity,
+            relSpeedMs,
             worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
             normal: player.currentFrame.tangent.clone().negate(),
           });
         } else {
           const prevLonDist = player.prevS - v.s;
-          const wasBehind = prevLonDist < -combinedHalfL * 0.72;
+          const wasBehind = prevLonDist < -combinedHalfL * 0.65;
 
           if (wasBehind && player.speedForward > v.speedMs) {
-            player.s = v.s - combinedHalfL - 0.14;
-            const relSpeed = player.speedForward - v.speedMs;
-            player.speedForward = Math.max(10, player.speedForward - relSpeed * 0.52 - 4);
-            player.speedLateral += side * 3.8;
+            const relSpeedMs = Math.max(4, player.speedForward - v.speedMs);
+            player.s = v.s - combinedHalfL - 0.16;
+            player.speedForward = Math.max(8, player.speedForward - relSpeedMs * 0.56 - 4);
+            player.speedLateral += side * 4.2;
 
-            const impactIntensity = THREE.MathUtils.clamp(relSpeed / 40, 0.35, 1.0);
+            const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 46, 0.25, 1.0);
             onCollision({
               type: 'traffic',
               zone: 'front',
               intensity: impactIntensity,
+              relSpeedMs,
               worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
               normal: player.currentFrame.tangent.clone().negate(),
             });
           } else {
-            player.lateral = THREE.MathUtils.clamp(
-              v.lateral + side * (combinedHalfW + 0.14),
-              -wallLimit,
-              wallLimit
-            );
-            player.speedLateral = side * Math.max(3.6, Math.abs(player.speedLateral) * 0.5);
+            const relSpeedMs = Math.max(3, Math.abs(player.speedLateral) + Math.abs(player.speedForward - v.speedMs) * 0.35);
+            player.lateral = THREE.MathUtils.clamp(v.lateral + side * (combinedHalfW + 0.14), -wallLimit, wallLimit);
+            player.speedLateral = side * Math.max(3.8, Math.abs(player.speedLateral) * 0.55);
             player.headingOffset = side * -0.10;
-            player.speedForward *= 0.90;
+            player.speedForward *= 0.88;
 
+            const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 28, 0.22, 0.82);
             onCollision({
               type: 'traffic',
               zone: side > 0 ? 'left' : 'right',
-              intensity: 0.65,
+              intensity: impactIntensity,
+              relSpeedMs,
               worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.right, -side * carHalfW),
               normal: player.currentFrame.right.clone().multiplyScalar(side),
             });
@@ -128,12 +134,49 @@ export class CollisionSystem {
         player.s > v.s + combinedHalfL * 0.35 &&
         player.prevS <= v.s + combinedHalfL * 1.1 &&
         latDist >= combinedHalfW &&
-        latDist < combinedHalfW + 2.3
+        latDist < combinedHalfW + 2.4
       ) {
         v.nearMissedByPlayer = true;
         const oncomingMult = v.isOncoming ? 1.8 : 1.0;
         const speedBonus = Math.round(speedKmh * 1.4 * oncomingMult);
         onNearMiss(speedBonus);
+      }
+    }
+
+    // 3) Rival supercar wheel-to-wheel racing collisions!
+    if (rivals) {
+      for (const rv of rivals.racers) {
+        if (!rv.active) continue;
+        const combinedHalfL = carHalfL + 2.35;
+        const combinedHalfW = carHalfW + 1.02;
+        const lonOverlap = sMax >= rv.s - combinedHalfL && sMin <= rv.s + combinedHalfL;
+        const latDist = Math.abs(player.lateral - rv.lateral);
+        const clearedVert = Math.abs(player.heightAboveRoad - rv.heightAboveRoad) > 1.25;
+
+        if (lonOverlap && latDist < combinedHalfW && !clearedVert) {
+          const side = player.lateral >= rv.lateral ? 1 : -1;
+          const relSpeedMs = Math.max(2, Math.abs(player.speedForward - rv.speedMs));
+          const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 38 + 0.14, 0.16, 0.72);
+
+          player.lateral = THREE.MathUtils.clamp(rv.lateral + side * (combinedHalfW + 0.12), -wallLimit, wallLimit);
+          rv.lateral = THREE.MathUtils.clamp(rv.lateral - side * 0.45, -wallLimit, wallLimit);
+          player.speedLateral = side * 3.5;
+
+          const wasBehind = player.prevS < rv.s - combinedHalfL * 0.6;
+          if (wasBehind && player.speedForward > rv.speedMs) {
+            player.speedForward = Math.max(10, player.speedForward - relSpeedMs * 0.35);
+            rv.speedMs = Math.min(rv.maxSpeedMs * 1.05, rv.speedMs + relSpeedMs * 0.25);
+          }
+
+          onCollision({
+            type: 'rival',
+            zone: wasBehind ? 'front' : side > 0 ? 'left' : 'right',
+            intensity: impactIntensity,
+            relSpeedMs,
+            worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.right, -side * carHalfW),
+            normal: player.currentFrame.right.clone().multiplyScalar(side),
+          });
+        }
       }
     }
   }

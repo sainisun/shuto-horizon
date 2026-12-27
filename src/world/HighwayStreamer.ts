@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { HighwayConfig } from '../types';
 import { ProceduralTextures } from '../assets/ProceduralTextures';
 import { BiomeAssetPalette, populateChunkProps } from './HighwayProps';
-import { CHUNK_LENGTH, SplineRoad, type RoadFrame } from './SplineRoad';
+import { CHUNK_LENGTH, SplineRoad, type RoadFrame, type RoadRamp } from './SplineRoad';
 
 interface ChunkEntry {
   chunkIndex: number;
@@ -12,8 +12,8 @@ interface ChunkEntry {
 
 /**
  * Seamless infinite highway chunk streamer.
- * Generates curved/banked/elevated ribbon meshes for road deck, concrete barriers,
- * metal guardrails, and arched tunnels, recycling chunks smoothly ahead/behind the player.
+ * Builds curved/banked road deck, flanking biome ground/snow/desert/green valley shoulders,
+ * 3D raised speed breakers & jump ramps, arched tunnels, and race finish line gantry.
  */
 export class HighwayStreamer {
   public readonly root = new THREE.Group();
@@ -26,7 +26,7 @@ export class HighwayStreamer {
   private barrierMat: THREE.MeshStandardMaterial;
   private guardrailMat: THREE.MeshStandardMaterial;
   private waterMesh: THREE.Mesh | null = null;
-  private fujiGroup: THREE.Group | null = null;
+  private finishArch: THREE.Group | null = null;
   private textures: ProceduralTextures;
   private propDensity: number;
   private currentIsWet = false;
@@ -35,13 +35,14 @@ export class HighwayStreamer {
     config: HighwayConfig,
     textures: ProceduralTextures,
     isWet: boolean,
-    propDensity: number
+    propDensity: number,
+    rampDensityScale = 1.0
   ) {
     this.config = config;
     this.textures = textures;
     this.propDensity = propDensity;
     this.currentIsWet = isWet;
-    this.spline = new SplineRoad(config);
+    this.spline = new SplineRoad(config, 42, rampDensityScale);
     this.palette = new BiomeAssetPalette(textures, config);
 
     const roadTex = textures.getRoadTextures(config.lanes, isWet);
@@ -77,40 +78,73 @@ export class HighwayStreamer {
       side: THREE.DoubleSide,
     });
 
-    // Global Tokyo Bay animated water plane for Wangan route
     if (config.hasWater) {
       const waterGeo = new THREE.PlaneGeometry(1800, 1800, 1, 1);
       waterGeo.rotateX(-Math.PI / 2);
       const waterMat = new THREE.MeshStandardMaterial({
-        color: '#0e2842',
+        color: config.biome === 'mountain_green' ? '#1c657d' : '#0e2842',
         roughness: 0.14,
         metalness: 0.82,
       });
       this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
-      this.waterMesh.position.y = -4;
+      this.waterMesh.position.y = config.biome === 'mountain_green' ? -18 : -4;
       this.root.add(this.waterMesh);
-    }
-
-    // Iconic distant Mount Fuji silhouette for Hakone Turnpike
-    if (config.hasMountains) {
-      this.fujiGroup = this.buildMountFuji();
-      this.root.add(this.fujiGroup);
     }
   }
 
-  private buildMountFuji(): THREE.Group {
+  public setFinishLine(finishS: number | null): void {
+    if (this.finishArch) {
+      this.root.remove(this.finishArch);
+      this.finishArch = null;
+    }
+    if (finishS === null) return;
+
     const g = new THREE.Group();
-    const base = new THREE.Mesh(
-      new THREE.ConeGeometry(280, 180, 32),
-      new THREE.MeshStandardMaterial({ color: '#45546e', roughness: 0.95 })
-    );
-    const cap = new THREE.Mesh(
-      new THREE.ConeGeometry(96, 62, 32),
-      new THREE.MeshStandardMaterial({ color: '#f2f6fb', roughness: 0.72 })
-    );
-    cap.position.y = 60;
-    g.add(base, cap);
-    return g;
+    const halfW = this.spline.halfRoadWidth;
+    const span = halfW * 2 + 2.4;
+
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(this.palette.boxGeo, this.palette.darkSteelMat);
+      post.scale.set(0.75, 11.5, 0.75);
+      post.position.set(side * (halfW + 0.85), 5.75, 0);
+      g.add(post);
+
+      const beacon = new THREE.Mesh(this.palette.boxGeo, this.palette.lampGlowMat);
+      beacon.scale.set(1.2, 1.2, 1.2);
+      beacon.position.set(side * (halfW + 0.85), 11.8, 0);
+      g.add(beacon);
+    }
+
+    const banner = new THREE.Mesh(this.palette.boxGeo, this.palette.finishBannerMat);
+    banner.scale.set(span, 2.8, 0.45);
+    banner.position.set(0, 9.6, 0);
+    g.add(banner);
+
+    // Checkered road paint strip right underneath finish arch!
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(halfW * 2, 3.2), this.palette.finishBannerMat);
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.set(0, 0.04, 0);
+    g.add(strip);
+
+    const f: RoadFrame = {
+      s: finishS,
+      position: new THREE.Vector3(),
+      tangent: new THREE.Vector3(),
+      right: new THREE.Vector3(),
+      up: new THREE.Vector3(),
+      curvature: 0,
+      bank: 0,
+      yaw: 0,
+      inTunnel: false,
+      onBridge: false,
+    };
+    this.spline.sampleAt(finishS, f);
+    g.position.copy(f.position);
+    const basis = new THREE.Matrix4().makeBasis(f.right, f.up, f.tangent.clone().negate());
+    g.quaternion.setFromRotationMatrix(basis);
+
+    this.finishArch = g;
+    this.root.add(g);
   }
 
   public setWetness(isWet: boolean, isNight: boolean, windowGlow: number): void {
@@ -134,7 +168,6 @@ export class HighwayStreamer {
     const minChunk = centerChunk - behindChunks;
     const maxChunk = centerChunk + aheadChunks;
 
-    // Remove stale chunks behind camera
     for (const [idx, entry] of this.chunks.entries()) {
       if (idx < minChunk || idx > maxChunk) {
         this.root.remove(entry.group);
@@ -144,7 +177,6 @@ export class HighwayStreamer {
     }
     this.spline.pruneBefore(minChunk);
 
-    // Spawn missing chunks ahead
     for (let idx = minChunk; idx <= maxChunk; idx++) {
       if (!this.chunks.has(idx)) {
         const entry = this.buildChunk(idx);
@@ -153,13 +185,9 @@ export class HighwayStreamer {
       }
     }
 
-    // Keep ocean / Mt. Fuji anchored relative to player horizon
     if (this.waterMesh) {
       this.waterMesh.position.x = playerPos.x;
       this.waterMesh.position.z = playerPos.z - 220;
-    }
-    if (this.fujiGroup) {
-      this.fujiGroup.position.set(playerPos.x + 190, -15, playerPos.z - 640);
     }
   }
 
@@ -177,16 +205,40 @@ export class HighwayStreamer {
     roadMesh.receiveShadow = true;
     group.add(roadMesh);
 
-    // 2) Underside viaduct slab (gives highway solid thickness when viewed from curves)
-    if (!this.config.hasMountains) {
+    // 2) Underside viaduct slab OR wide biome valley terrain (snow / grass / desert sand!)
+    if (this.config.biome === 'city' || this.config.biome === 'coastal') {
       const slabGeo = this.buildRibbonGeometry(frames, -halfW - 0.8, halfW + 0.8, -1.2, -1.2, 1);
       disposables.push(slabGeo);
       const slabMesh = new THREE.Mesh(slabGeo, this.palette.concreteMat);
       group.add(slabMesh);
+    } else {
+      const groundMat =
+        this.config.biome === 'snow_alpine'
+          ? this.palette.snowGroundMat
+          : this.config.biome === 'desert'
+            ? this.palette.desertSandMat
+            : this.palette.greenHillMat;
+      for (const side of [-1, 1]) {
+        const innerX = side * halfW;
+        const outerX = side * (halfW + 135);
+        const yOuter = this.config.biome === 'desert' ? -2.0 : 4.5;
+        const terrainGeo = this.buildRibbonGeometry(
+          frames,
+          Math.min(innerX, outerX),
+          Math.max(innerX, outerX),
+          side < 0 ? yOuter : -0.45,
+          side < 0 ? -0.45 : yOuter,
+          2
+        );
+        disposables.push(terrainGeo);
+        const terrainMesh = new THREE.Mesh(terrainGeo, groundMat);
+        terrainMesh.receiveShadow = true;
+        group.add(terrainMesh);
+      }
     }
 
-    // 3) Side concrete barriers / metal guardrails (left & right walls)
-    const wallMat = this.config.id === 'hakone' ? this.guardrailMat : this.barrierMat;
+    // 3) Side concrete barriers / metal guardrails
+    const wallMat = this.config.biome === 'mountain_green' || this.config.biome === 'snow_alpine' ? this.guardrailMat : this.barrierMat;
     const wallH = this.config.id === 'osaka' ? 1.55 : 1.18;
     for (const side of [-1, 1]) {
       const innerX = side * halfW;
@@ -198,31 +250,126 @@ export class HighwayStreamer {
       group.add(wallMesh);
     }
 
-    // 4) Tunnel arched shell + ceiling light strips
-    if (inTunnel) {
-      const archGeo = this.buildTunnelArchGeometry(frames, halfW + 0.4, 7.6);
-      disposables.push(archGeo);
-      const archMesh = new THREE.Mesh(archGeo, this.palette.tunnelWallMat);
-      group.add(archMesh);
-
-      // Glowing ceiling light strip panels along tunnel roof
-      const stripGeo = this.buildRibbonGeometry(frames, -0.75, 0.75, 7.32, 7.32, 1);
-      disposables.push(stripGeo);
-      const stripMesh = new THREE.Mesh(stripGeo, this.palette.tunnelLightMat);
-      group.add(stripMesh);
-
+    // 4) Snow banks along shoulder edges on alpine snow pass!
+    if (this.config.hasSnow && !inTunnel) {
       for (const side of [-1, 1]) {
-        const sideStrip = this.buildRibbonGeometry(frames, side * (halfW - 0.6) - 0.25, side * (halfW - 0.6) + 0.25, 5.4, 5.4, 1);
-        disposables.push(sideStrip);
-        const sMesh = new THREE.Mesh(sideStrip, this.palette.tunnelLightMat);
-        group.add(sMesh);
+        const bankGeo = this.buildRibbonGeometry(
+          frames,
+          side * (halfW - 0.5) - 0.45,
+          side * (halfW - 0.5) + 0.45,
+          0.08,
+          0.24,
+          2
+        );
+        disposables.push(bankGeo);
+        group.add(new THREE.Mesh(bankGeo, this.palette.snowCapMat));
       }
     }
 
-    // 5) Biome props, gantries, streetlamps, skyline, bridges, trees
+    // 5) 3D Raised Speed Breakers & Highway Jump Ramps!
+    const ramps = this.spline.getRampsForChunk(chunkIndex);
+    for (const r of ramps) {
+      this.buildRampMesh(group, disposables, r);
+    }
+
+    // 6) Tunnel arched shell + ceiling lights
+    if (inTunnel) {
+      const archGeo = this.buildTunnelArchGeometry(frames, halfW + 0.4, 7.6);
+      disposables.push(archGeo);
+      group.add(new THREE.Mesh(archGeo, this.palette.tunnelWallMat));
+
+      const stripGeo = this.buildRibbonGeometry(frames, -0.75, 0.75, 7.32, 7.32, 1);
+      disposables.push(stripGeo);
+      group.add(new THREE.Mesh(stripGeo, this.palette.tunnelLightMat));
+
+      for (const side of [-1, 1]) {
+        const sideStrip = this.buildRibbonGeometry(
+          frames,
+          side * (halfW - 0.6) - 0.25,
+          side * (halfW - 0.6) + 0.25,
+          5.4,
+          5.4,
+          1
+        );
+        disposables.push(sideStrip);
+        group.add(new THREE.Mesh(sideStrip, this.palette.tunnelLightMat));
+      }
+    }
+
+    // 7) Biome props, mountains, skyscrapers, trees, cranes, signs
     populateChunkProps(group, chunkIndex, frames, this.config, this.palette, halfW, this.propDensity);
 
     return { chunkIndex, group, disposables };
+  }
+
+  private buildRampMesh(group: THREE.Group, disposables: THREE.BufferGeometry[], r: RoadRamp): void {
+    const segs = 10;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const frame: RoadFrame = {
+      s: 0, position: new THREE.Vector3(), tangent: new THREE.Vector3(),
+      right: new THREE.Vector3(), up: new THREE.Vector3(), curvature: 0, bank: 0, yaw: 0,
+      inTunnel: false, onBridge: false,
+    };
+    const pL = new THREE.Vector3();
+    const pR = new THREE.Vector3();
+
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const s = r.sStart + u * r.length;
+      const h = r.kind === 'jump_ramp' ? r.height * Math.pow(u, 1.35) : r.height * Math.sin(u * Math.PI);
+      this.spline.sampleAt(s, frame);
+
+      pL.copy(frame.position)
+        .addScaledVector(frame.right, r.lateralCenter - r.halfWidth)
+        .addScaledVector(frame.up, h + 0.04);
+      pR.copy(frame.position)
+        .addScaledVector(frame.right, r.lateralCenter + r.halfWidth)
+        .addScaledVector(frame.up, h + 0.04);
+
+      positions.push(pL.x, pL.y, pL.z, pR.x, pR.y, pR.z);
+      uvs.push(0, u * 2, 1, u * 2);
+
+      if (i < segs) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    disposables.push(geo);
+
+    const mesh = new THREE.Mesh(geo, r.kind === 'jump_ramp' ? this.palette.jumpRampMat : this.palette.speedBreakerMat);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+
+    // Side drop wall skirt on jump ramps so they look solid from every camera angle!
+    if (r.kind === 'jump_ramp') {
+      const endFrame: RoadFrame = {
+        s: r.sStart + r.length, position: new THREE.Vector3(), tangent: new THREE.Vector3(),
+        right: new THREE.Vector3(), up: new THREE.Vector3(), curvature: 0, bank: 0, yaw: 0,
+        inTunnel: false, onBridge: false,
+      };
+      this.spline.sampleAt(r.sStart + r.length, endFrame);
+      const backGeo = new THREE.BoxGeometry(r.halfWidth * 2, r.height, 0.25);
+      disposables.push(backGeo);
+      const backMesh = new THREE.Mesh(backGeo, this.palette.jumpRampSideMat);
+      backMesh.position
+        .copy(endFrame.position)
+        .addScaledVector(endFrame.right, r.lateralCenter)
+        .addScaledVector(endFrame.up, r.height * 0.5);
+      const basis = new THREE.Matrix4().makeBasis(endFrame.right, endFrame.up, endFrame.tangent.clone().negate());
+      backMesh.quaternion.setFromRotationMatrix(basis);
+      group.add(backMesh);
+    }
   }
 
   private buildRibbonGeometry(
@@ -285,8 +432,6 @@ export class HighwayStreamer {
     const n = frames.length;
     const thickness = 0.55;
     const outerX = xOffset + side * thickness;
-
-    // 4 verts per cross-section: innerBottom, innerTop, outerTop, outerBottom
     const positions = new Float32Array(n * 4 * 3);
     const uvs = new Float32Array(n * 4 * 2);
     const indices: number[] = [];
@@ -295,7 +440,6 @@ export class HighwayStreamer {
     for (let i = 0; i < n; i++) {
       const f = frames[i];
       const u = (i / (n - 1)) * 4;
-
       const pts: [number, number, number][] = [
         [xOffset, yBottom, 0],
         [xOffset, yTop, 0.5],

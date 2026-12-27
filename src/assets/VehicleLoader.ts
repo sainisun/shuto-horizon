@@ -348,13 +348,17 @@ export class VehicleLoader {
     const { length: L, width: W, height: H } = spec.dimensions;
     const hw = W * 0.5;
     const hl = L * 0.5;
-    const isChiron = spec.id === 'kuroha_gtr';       // Bugatti Chiron SS
-    const isRevuelto = spec.id === 'apex_v12';       // Lamborghini Revuelto
-    const isHuracanSTO = spec.id === 'valkyrie_r';   // Lamborghini Huracan STO
-    const isTourbillon = spec.id === 'solar_evx';    // Bugatti Tourbillon EV
+    const isHyperCurve = spec.archetype === 'hyper_curve';
+    const isWedge = spec.archetype === 'wedge_v12';
+    const isTrack = spec.archetype === 'track_gt';
+    const isJdm = spec.archetype === 'jdm_coupe';
+    const isMuscle = spec.archetype === 'muscle_gt';
 
-    const isBugatti = isChiron || isTourbillon;
-    const isLambo = isRevuelto || isHuracanSTO;
+    const isBugatti = isHyperCurve;
+    const isLambo = isWedge || isTrack;
+    const isHuracanSTO = isTrack;
+    const isRevuelto = isWedge;
+    const isChiron = isHyperCurve && !spec.isElectric;
 
     const bodyMat = new THREE.MeshPhysicalMaterial({
       color: spec.defaultColor,
@@ -541,12 +545,12 @@ export class VehicleLoader {
 
     // Rear Wing Group (can tilt/loosen on heavy crash damage!)
     let wingGroup: THREE.Group | null = null;
-    if (isHuracanSTO || isRevuelto || isChiron) {
+    if (isHuracanSTO || isRevuelto || isChiron || isJdm || isMuscle) {
       wingGroup = new THREE.Group();
-      const wingW = isHuracanSTO ? W * 1.12 : isRevuelto ? W * 0.96 : W * 0.90;
-      const wingH = isHuracanSTO ? H + 0.07 : isRevuelto ? deckH + 0.28 : deckH + 0.16;
-      const wingD = isHuracanSTO ? 0.42 : 0.28;
-      const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(wingW, 0.042, wingD), carbonMat);
+      const wingW = isHuracanSTO ? W * 1.12 : isJdm ? W * 0.98 : isRevuelto ? W * 0.96 : W * 0.90;
+      const wingH = isHuracanSTO ? H + 0.07 : isJdm ? deckH + 0.32 : isRevuelto ? deckH + 0.28 : isMuscle ? deckH + 0.10 : deckH + 0.16;
+      const wingD = isHuracanSTO ? 0.42 : isJdm ? 0.32 : 0.26;
+      const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(wingW, 0.042, wingD), isMuscle ? bodyMat : carbonMat);
       wingBlade.position.set(0, wingH, hl - 0.12);
       wingBlade.rotation.x = isHuracanSTO ? 0.14 : 0.08;
       wingBlade.castShadow = true;
@@ -554,14 +558,23 @@ export class VehicleLoader {
       for (const side of [-1, 1]) {
         const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.04, wingH - deckH + 0.10, 0.20), carbonMat);
         pylon.position.set(side * (wingW * 0.28), (wingH + deckH - 0.04) * 0.5, hl - 0.16);
-        const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.035, isHuracanSTO ? 0.34 : 0.18, wingD + 0.12), isHuracanSTO ? bodyMat : carbonMat);
+        const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.035, isHuracanSTO ? 0.34 : 0.18, wingD + 0.12), isHuracanSTO || isJdm ? bodyMat : carbonMat);
         endplate.position.set(side * (wingW * 0.5), wingH - 0.02, hl - 0.12);
         wingGroup.add(pylon, endplate);
       }
       bodyGroup.add(wingGroup);
     }
 
-    // Track roof snorkel + shark fin on Huracan STO
+    // Dual racing stripes on Muscle GT for bold distinct silhouette
+    if (isMuscle) {
+      for (const sx of [-0.18, 0.18]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, L * 0.92), darkTwoToneMat);
+        stripe.position.set(sx, deckH - 0.01, 0);
+        bodyGroup.add(stripe);
+      }
+    }
+
+    // Track roof snorkel + shark fin on Track GT archetype
     if (isHuracanSTO) {
       const fin = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.26, 1.0), carbonMat);
       fin.position.set(0, H - 0.14, 0.90);
@@ -574,7 +587,6 @@ export class VehicleLoader {
     const hlZ = -hl + 0.28;
     for (const side of [-1, 1]) {
       if (isLambo) {
-        // Sharp Lamborghini Y-shape glowing DRL headlights!
         const barA = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.048, 0.12), headlightMat);
         barA.position.set(side * (hw * 0.65), hlY, hlZ - 0.06);
         barA.rotation.y = side * -0.26;
@@ -583,8 +595,12 @@ export class VehicleLoader {
         barB.rotation.z = side * 0.52;
         bodyGroup.add(barA, barB);
         headlightMeshes.push(barA);
+      } else if (isJdm || isMuscle) {
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.10, 0.12), headlightMat);
+        pod.position.set(side * (hw * 0.66), hlY + 0.04, hlZ - 0.05);
+        bodyGroup.add(pod);
+        headlightMeshes.push(pod);
       } else {
-        // Iconic Bugatti quad-dot slim LED array!
         for (let d = 0; d < 4; d++) {
           const dot = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.048, 0.09), headlightMat);
           dot.position.set(side * (hw * 0.52 + d * 0.095), hlY, hlZ - 0.06 + d * 0.025);
@@ -594,14 +610,12 @@ export class VehicleLoader {
       }
     }
 
-    // Rear black fascia panel makes Bugatti laser bar & Lambo Y-lights POP!
     const rearFascia = new THREE.Mesh(new THREE.BoxGeometry(W * 0.88, 0.28, 0.10), ventMat);
     rearFascia.position.set(0, deckH - 0.24, hl + 0.02);
     bodyGroup.add(rearFascia);
 
     const rearLightZ = hl + 0.08;
     if (isBugatti) {
-      // Unmistakable full-width Bugatti Chiron red laser taillight bar!
       const bar = new THREE.Mesh(new THREE.BoxGeometry(W * 0.84, 0.058, 0.08), brakeLightMat);
       bar.position.set(0, deckH - 0.21, rearLightZ);
       bodyGroup.add(bar);
@@ -610,8 +624,23 @@ export class VehicleLoader {
         outer.position.set(side * (hw * 0.72), deckH - 0.21, rearLightZ + 0.004);
         bodyGroup.add(outer);
       }
+    } else if (isJdm) {
+      for (const side of [-1, 1]) {
+        for (const ox of [0.46, 0.72]) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.022, 8, 20), brakeLightMat);
+          ring.position.set(side * (hw * ox), deckH - 0.22, rearLightZ);
+          bodyGroup.add(ring);
+        }
+      }
+    } else if (isMuscle) {
+      for (const side of [-1, 1]) {
+        for (const ox of [0.42, 0.58, 0.74]) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.08), brakeLightMat);
+          bar.position.set(side * (hw * ox), deckH - 0.22, rearLightZ);
+          bodyGroup.add(bar);
+        }
+      }
     } else {
-      // Signature Lamborghini Y-shape glowing red taillights!
       for (const side of [-1, 1]) {
         const stem = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.052, 0.08), brakeLightMat);
         stem.position.set(side * (hw * 0.44), deckH - 0.22, rearLightZ);
@@ -642,7 +671,7 @@ export class VehicleLoader {
       depthWrite: false,
     });
 
-    const tipXs = isChiron ? [-0.30, -0.14, 0.14, 0.30] : isRevuelto ? [-0.26, 0.26] : isHuracanSTO ? [-0.18, 0.18] : [];
+    const tipXs = isChiron || isMuscle ? [-0.30, -0.14, 0.14, 0.30] : isRevuelto || isJdm ? [-0.26, 0.26] : isHuracanSTO ? [-0.18, 0.18] : [];
     const tipY = isRevuelto ? deckH - 0.22 : isHuracanSTO ? 0.38 : 0.27;
     for (const tx of tipXs) {
       const tip = new THREE.Mesh(tipGeo, tipMat);
@@ -847,9 +876,10 @@ export class VehicleLoader {
    * Real-time crash dent deformation + scuff decals + loosened wing / cracked headlight!
    */
   public applyImpactDamage(rig: VehicleRig, zone: 'front' | 'rear' | 'left' | 'right', intensity: number): void {
-    const dmg = Math.min(1, rig.damage[zone] + intensity * 0.34);
+    const added = Math.max(0.06, intensity * 0.36);
+    const dmg = Math.min(1, rig.damage[zone] + added);
     rig.damage[zone] = dmg;
-    rig.damage.total = Math.min(1, (rig.damage.front + rig.damage.rear + rig.damage.left + rig.damage.right) * 0.55);
+    rig.damage.total = Math.min(1, rig.damage.total + intensity * 0.28);
 
     // Show scrape/scuff decal on the damaged zone
     const decalIdx = zone === 'front' ? 0 : zone === 'rear' ? 1 : zone === 'left' ? 2 : 3;

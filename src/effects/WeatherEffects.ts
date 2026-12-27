@@ -1,14 +1,21 @@
 import * as THREE from 'three';
 
 /**
- * Rain streak 3D LineSegments system centered around the player + high-speed radial speed lines Canvas2D overlay.
+ * Rain streak 3D LineSegments + falling 3D winter snowflakes Points + radial speed lines Canvas2D overlay.
  */
 export class WeatherEffects {
   public readonly rainLines: THREE.LineSegments;
+  public readonly snowPoints: THREE.Points;
   private maxDrops: number;
   private rainPositions: Float32Array;
   private rainOffsets: Float32Array;
   private activeDrops = 0;
+
+  private maxFlakes = 900;
+  private snowPositions: Float32Array;
+  private snowOffsets: Float32Array;
+  private activeFlakes = 0;
+  private snowTime = 0;
 
   private speedCanvas: HTMLCanvasElement;
   private speedCtx: CanvasRenderingContext2D;
@@ -39,6 +46,27 @@ export class WeatherEffects {
     this.rainLines.frustumCulled = false;
     this.rainLines.visible = false;
 
+    // 3D falling winter snow particle field
+    this.snowPositions = new Float32Array(this.maxFlakes * 3);
+    this.snowOffsets = new Float32Array(this.maxFlakes * 3);
+    for (let i = 0; i < this.maxFlakes; i++) {
+      this.snowOffsets[i * 3] = (Math.random() - 0.5) * 70;
+      this.snowOffsets[i * 3 + 1] = Math.random() * 28;
+      this.snowOffsets[i * 3 + 2] = (Math.random() - 0.5) * 80;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+    const snowMat = new THREE.PointsMaterial({
+      color: '#ffffff',
+      size: 0.36,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.snowPoints = new THREE.Points(snowGeo, snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.visible = false;
+
     this.speedCanvas = speedCanvas;
     this.speedCtx = speedCanvas.getContext('2d')!;
     for (let i = 0; i < 42; i++) {
@@ -62,47 +90,87 @@ export class WeatherEffects {
     this.rainLines.geometry.setDrawRange(0, this.activeDrops * 2);
   }
 
+  public setSnow(enabled: boolean, count = 650): void {
+    this.activeFlakes = enabled ? Math.min(this.maxFlakes, count) : 0;
+    this.snowPoints.visible = this.activeFlakes > 0;
+    this.snowPoints.geometry.setDrawRange(0, this.activeFlakes);
+  }
+
   public updateRain(dt: number, anchorPos: THREE.Vector3, speedMs: number, inTunnel: boolean): void {
-    if (!this.rainLines.visible || this.activeDrops === 0) return;
-    const fallSpeed = 30;
-    const streakLen = 1.6 + Math.min(2.8, speedMs * 0.032);
-    const windZ = Math.min(1.6, speedMs * 0.025);
+    // Update Rain
+    if (this.activeDrops > 0) {
+      this.rainLines.visible = !inTunnel;
+      if (!inTunnel) {
+        const fallSpeed = 30;
+        const streakLen = 1.6 + Math.min(2.8, speedMs * 0.032);
+        const windZ = Math.min(1.6, speedMs * 0.025);
 
-    this.rainLines.visible = !inTunnel;
-    if (inTunnel) return;
+        for (let i = 0; i < this.activeDrops; i++) {
+          let ox = this.rainOffsets[i * 3];
+          let oy = this.rainOffsets[i * 3 + 1];
+          let oz = this.rainOffsets[i * 3 + 2];
 
-    for (let i = 0; i < this.activeDrops; i++) {
-      let ox = this.rainOffsets[i * 3];
-      let oy = this.rainOffsets[i * 3 + 1];
-      let oz = this.rainOffsets[i * 3 + 2];
+          oy -= fallSpeed * dt;
+          oz += speedMs * 0.55 * dt;
+          if (oy < -4) {
+            oy = 22 + Math.random() * 6;
+            ox = (Math.random() - 0.5) * 64;
+            oz = -52 + Math.random() * 28;
+          }
+          if (oz > 24) oz -= 76;
 
-      oy -= fallSpeed * dt;
-      oz += speedMs * 0.55 * dt;
-      if (oy < -4) {
-        oy = 22 + Math.random() * 6;
-        ox = (Math.random() - 0.5) * 64;
-        oz = -52 + Math.random() * 28;
+          this.rainOffsets[i * 3] = ox;
+          this.rainOffsets[i * 3 + 1] = oy;
+          this.rainOffsets[i * 3 + 2] = oz;
+
+          const x = anchorPos.x + ox;
+          const y = anchorPos.y + oy;
+          const z = anchorPos.z + oz;
+
+          const idx = i * 6;
+          this.rainPositions[idx] = x;
+          this.rainPositions[idx + 1] = y;
+          this.rainPositions[idx + 2] = z;
+          this.rainPositions[idx + 3] = x;
+          this.rainPositions[idx + 4] = y - streakLen;
+          this.rainPositions[idx + 5] = z + windZ;
+        }
+        (this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
       }
-      if (oz > 24) oz -= 76;
-
-      this.rainOffsets[i * 3] = ox;
-      this.rainOffsets[i * 3 + 1] = oy;
-      this.rainOffsets[i * 3 + 2] = oz;
-
-      const x = anchorPos.x + ox;
-      const y = anchorPos.y + oy;
-      const z = anchorPos.z + oz;
-
-      const idx = i * 6;
-      this.rainPositions[idx] = x;
-      this.rainPositions[idx + 1] = y;
-      this.rainPositions[idx + 2] = z;
-      this.rainPositions[idx + 3] = x;
-      this.rainPositions[idx + 4] = y - streakLen;
-      this.rainPositions[idx + 5] = z + windZ;
     }
 
-    (this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    // Update Snowflakes
+    if (this.activeFlakes > 0) {
+      this.snowPoints.visible = !inTunnel;
+      if (!inTunnel) {
+        this.snowTime += dt;
+        for (let i = 0; i < this.activeFlakes; i++) {
+          let ox = this.snowOffsets[i * 3];
+          let oy = this.snowOffsets[i * 3 + 1];
+          let oz = this.snowOffsets[i * 3 + 2];
+
+          oy -= (3.8 + (i % 5) * 0.45) * dt;
+          ox += Math.sin(this.snowTime * 1.4 + i) * 1.4 * dt;
+          oz += speedMs * 0.42 * dt;
+
+          if (oy < -3) {
+            oy = 22 + Math.random() * 6;
+            ox = (Math.random() - 0.5) * 70;
+            oz = -55 + Math.random() * 30;
+          }
+          if (oz > 25) oz -= 80;
+
+          this.snowOffsets[i * 3] = ox;
+          this.snowOffsets[i * 3 + 1] = oy;
+          this.snowOffsets[i * 3 + 2] = oz;
+
+          this.snowPositions[i * 3] = anchorPos.x + ox;
+          this.snowPositions[i * 3 + 1] = anchorPos.y + oy;
+          this.snowPositions[i * 3 + 2] = anchorPos.z + oz;
+        }
+        (this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      }
+    }
   }
 
   public updateSpeedLines(speedKmh: number, nitroActive: boolean, timeSec: number): void {
@@ -144,5 +212,7 @@ export class WeatherEffects {
   public dispose(): void {
     this.rainLines.geometry.dispose();
     (this.rainLines.material as THREE.Material).dispose();
+    this.snowPoints.geometry.dispose();
+    (this.snowPoints.material as THREE.Material).dispose();
   }
 }

@@ -149,9 +149,9 @@ export class TrafficManager {
       if (!other.active || other.id === ignoreId) continue;
       const ds = Math.abs(other.s - candidateS);
       const dl = Math.abs(other.lateral - candLat);
-      // Enforce wide longitudinal gap in same lane AND diagonal gap so lanes never form an impassable wall!
-      if (dl < 2.2 && ds < 68) return false;
-      if (dl >= 2.2 && ds < 22) return false;
+      // Generous longitudinal & diagonal gaps so players always have wide open high-speed passing lines!
+      if (dl < 2.4 && ds < 125) return false;
+      if (dl >= 2.4 && ds < 42) return false;
     }
     return true;
   }
@@ -164,10 +164,10 @@ export class TrafficManager {
 
     let chosenLane = lane;
     let chosenS = playerS + distAhead;
-    for (let attempt = 0; attempt < 8; attempt++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
       if (this.isSpotClear(chosenS, chosenLane, spline, v.id)) break;
       chosenLane = (chosenLane + 1) % this.config.lanes;
-      chosenS += 24;
+      chosenS += 48;
     }
 
     v.s = chosenS;
@@ -177,7 +177,7 @@ export class TrafficManager {
     v.targetSpeedMs = isOncoming ? -(baseSpeed * 0.85) : baseSpeed;
     v.speedMs = v.targetSpeedMs;
     v.signalDir = 0;
-    v.laneChangeTimer = 5 + Math.random() * 8;
+    v.laneChangeTimer = 8 + Math.random() * 10;
     v.nearMissedByPlayer = false;
     v.active = true;
     v.group.visible = true;
@@ -191,9 +191,9 @@ export class TrafficManager {
         v.group.visible = false;
         continue;
       }
-      // Spread cars nicely with large thrilling weave gaps (starting 52m ahead)
+      // Spread cars generously far apart starting 95m ahead for open fast racing!
       const lane = spawned % this.config.lanes;
-      const distAhead = 52 + spawned * 46 + Math.random() * 18;
+      const distAhead = 95 + spawned * 78 + Math.random() * 32;
       this.placeVehicle(v, playerS, distAhead, lane, spline);
       spawned++;
     }
