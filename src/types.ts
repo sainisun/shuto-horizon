@@ -177,6 +177,7 @@ export interface TelemetrySnapshot {
   lastNearMissBonus: number;
   manualMode: boolean;
   fps: number;
+  damagePct: number;
   collisionFlash: number;
   cameraMode: CameraMode;
   highwayName: string;

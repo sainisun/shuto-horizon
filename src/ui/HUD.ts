@@ -29,6 +29,7 @@ export class HUD {
   private hwJp!: HTMLElement;
   private hwName!: HTMLElement;
   private tunnelBadge!: HTMLElement;
+  private dmgBadge!: HTMLElement;
   private elapsedEl!: HTMLElement;
   private distEl!: HTMLElement;
   private peakEl!: HTMLElement;
@@ -59,34 +60,28 @@ export class HUD {
         <div class="hud-top-row">
           <div class="hud-highway-block">
             <div class="highway-badge">
-              <span class="highway-jp" id="hud-hw-jp">首都高 C1</span>
-              <span class="highway-name" id="hud-hw-name">Shuto Expressway C1</span>
+              <span class="highway-jp" id="hud-hw-jp">C1</span>
+              <span class="highway-name" id="hud-hw-name">Shuto C1</span>
               <span class="tunnel-indicator" id="hud-tunnel-badge" style="display:none">TUNNEL</span>
+              <span class="damage-indicator" id="hud-dmg-badge" style="display:none">DMG 0%</span>
             </div>
             <div class="hud-stats-strip">
-              <div class="hud-stat">
-                <span class="hud-stat-label">Time</span>
-                <span class="hud-stat-value" id="hud-elapsed">00:00</span>
-              </div>
-              <div class="hud-stat">
-                <span class="hud-stat-label">Distance</span>
-                <span class="hud-stat-value" id="hud-dist">0.00 km</span>
-              </div>
-              <div class="hud-stat">
-                <span class="hud-stat-label">Peak</span>
-                <span class="hud-stat-value" id="hud-peak">0 km/h</span>
-              </div>
+              <span class="hud-chip-val" id="hud-elapsed">00:00</span>
+              <span class="hud-chip-sep">•</span>
+              <span class="hud-chip-val" id="hud-dist">0.00 km</span>
+              <span class="hud-chip-sep">•</span>
+              <span class="hud-chip-val" id="hud-peak">0 km/h</span>
             </div>
           </div>
 
           <div class="hud-quick-bar">
-            <button class="hud-icon-btn" id="hud-btn-cam" title="Cycle Camera (C)">CAM</button>
-            <button class="hud-icon-btn" id="hud-btn-weather" title="Cycle Weather">NIGHT RAIN</button>
-            <button class="hud-icon-btn" id="hud-btn-traffic" title="Traffic Density">MED</button>
-            <button class="hud-icon-btn" id="hud-btn-quality" title="Graphics Preset">HIGH</button>
-            <button class="hud-icon-btn" id="hud-btn-trans" title="Auto/Manual Shift (Q/E)">AUTO</button>
-            <button class="hud-icon-btn" id="hud-btn-mute" title="Mute Audio">SFX</button>
-            <button class="hud-icon-btn" id="hud-btn-pause" title="Pause / Garage (Esc)">PAUSE</button>
+            <button class="hud-icon-btn" id="hud-btn-cam" type="button" title="Cycle Camera (C)">CAM</button>
+            <button class="hud-icon-btn desktop-only" id="hud-btn-weather" type="button" title="Cycle Weather">NIGHT RAIN</button>
+            <button class="hud-icon-btn desktop-only" id="hud-btn-traffic" type="button" title="Traffic Density">MED</button>
+            <button class="hud-icon-btn desktop-only" id="hud-btn-quality" type="button" title="Graphics Preset">HIGH</button>
+            <button class="hud-icon-btn desktop-only" id="hud-btn-trans" type="button" title="Auto/Manual Shift (Q/E)">AUTO</button>
+            <button class="hud-icon-btn desktop-only" id="hud-btn-mute" type="button" title="Mute Audio">SFX</button>
+            <button class="hud-icon-btn" id="hud-btn-pause" type="button" title="Pause / Menu (Esc)">MENU</button>
           </div>
         </div>
 
@@ -103,8 +98,7 @@ export class HUD {
             <span><kbd>SHIFT</kbd> Nitro</span>
             <span><kbd>Q</kbd><kbd>E</kbd> Shift</span>
             <span><kbd>C</kbd> Cam</span>
-            <span><kbd>L</kbd> Lights</span>
-            <span><kbd>R</kbd> Reset</span>
+            <span><kbd>R</kbd> Repair/Reset</span>
           </div>
 
           <div class="hud-cluster">
@@ -120,7 +114,7 @@ export class HUD {
               </div>
             </div>
             <div class="nitro-row">
-              <span class="nitro-label">NITRO</span>
+              <span class="nitro-label">NOS</span>
               <div class="nitro-track">
                 <div class="nitro-fill" id="hud-nitro-fill"></div>
               </div>
@@ -134,6 +128,7 @@ export class HUD {
     this.hwJp = this.root.querySelector('#hud-hw-jp')!;
     this.hwName = this.root.querySelector('#hud-hw-name')!;
     this.tunnelBadge = this.root.querySelector('#hud-tunnel-badge')!;
+    this.dmgBadge = this.root.querySelector('#hud-dmg-badge')!;
     this.elapsedEl = this.root.querySelector('#hud-elapsed')!;
     this.distEl = this.root.querySelector('#hud-dist')!;
     this.peakEl = this.root.querySelector('#hud-peak')!;
@@ -176,8 +171,16 @@ export class HUD {
 
   public update(t: TelemetrySnapshot): void {
     this.hwJp.textContent = t.highwayRegion;
-    this.hwName.textContent = t.highwayName;
+    this.hwName.textContent = t.highwayName.split(' ')[0];
     this.tunnelBadge.style.display = t.inTunnel ? 'inline-flex' : 'none';
+    if (t.damagePct >= 5) {
+      this.dmgBadge.style.display = 'inline-flex';
+      this.dmgBadge.textContent = `DMG ${t.damagePct}%`;
+      this.dmgBadge.classList.toggle('severe', t.damagePct >= 45);
+    } else {
+      this.dmgBadge.style.display = 'none';
+    }
+
     this.elapsedEl.textContent = formatElapsed(t.elapsedSeconds);
     this.distEl.textContent = `${t.distanceKm.toFixed(2)} km`;
     this.peakEl.textContent = `${Math.round(t.peakSpeedKmh)} km/h`;
@@ -192,7 +195,7 @@ export class HUD {
 
     this.nitroFill.style.width = `${Math.round(t.nitro * 100)}%`;
     this.fpsEl.textContent = `${t.fps} FPS`;
-    this.camBtn.textContent = CAMERA_LABELS[t.cameraMode].toUpperCase();
+    this.camBtn.textContent = CAMERA_LABELS[t.cameraMode].split(' ')[0].toUpperCase();
     this.transBtn.textContent = t.manualMode ? 'MAN' : 'AUTO';
     this.transBtn.classList.toggle('active', t.manualMode);
 

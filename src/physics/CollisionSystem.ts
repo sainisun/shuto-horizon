@@ -44,6 +44,7 @@ export class CollisionSystem {
 
       onCollision({
         type: 'guardrail',
+        zone: side > 0 ? 'right' : 'left',
         intensity: impactIntensity,
         worldPos: this.tmpPos.clone(),
         normal: this.tmpNormal.clone(),
@@ -68,7 +69,6 @@ export class CollisionSystem {
         const side = player.lateral >= v.lateral ? 1 : -1;
 
         if (v.isOncoming) {
-          // Dramatic head-on glance deflection + sparks + speed drop (NO abrupt game over & never reverses!)
           player.lateral = THREE.MathUtils.clamp(
             v.lateral + side * (combinedHalfW + 0.35),
             -wallLimit,
@@ -79,6 +79,7 @@ export class CollisionSystem {
 
           onCollision({
             type: 'traffic',
+            zone: 'front',
             intensity: 0.95,
             worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
             normal: player.currentFrame.tangent.clone().negate(),
@@ -96,6 +97,7 @@ export class CollisionSystem {
             const impactIntensity = THREE.MathUtils.clamp(relSpeed / 40, 0.35, 1.0);
             onCollision({
               type: 'traffic',
+              zone: 'front',
               intensity: impactIntensity,
               worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
               normal: player.currentFrame.tangent.clone().negate(),
@@ -112,6 +114,7 @@ export class CollisionSystem {
 
             onCollision({
               type: 'traffic',
+              zone: side > 0 ? 'left' : 'right',
               intensity: 0.65,
               worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.right, -side * carHalfW),
               normal: player.currentFrame.right.clone().multiplyScalar(side),

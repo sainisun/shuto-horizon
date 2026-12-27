@@ -41,9 +41,9 @@ const CARS = carsJson as unknown as CarSpec[];
 const FIXED_DT = 1 / 120;
 const TRAFFIC_BASE_COUNTS: Record<TrafficDensity, number> = {
   empty: 0,
-  light: 18,
-  medium: 32,
-  heavy: 46,
+  light: 8,
+  medium: 14,
+  heavy: 22,
 };
 const TRAFFIC_LABELS: Record<TrafficDensity, string> = {
   empty: 'FREE',
@@ -136,6 +136,7 @@ export class GameEngine {
 
   private loadingOverlay: HTMLElement;
   private loadingFill: HTMLElement;
+  private deferredInstallPrompt: (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null = null;
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -230,6 +231,7 @@ export class GameEngine {
       onSelectCar: (id) => void this.selectCar(id),
       onSelectHighway: (id) => this.selectHighway(id),
       onPaintChange: (paint) => this.applyPaint(paint),
+      onInstallApp: () => void this.installApp(),
       onDrive: () => this.enterDriving(),
     });
 
@@ -239,7 +241,12 @@ export class GameEngine {
         this.resetCar();
         this.resumeDriving();
       },
+      onRepairCar: () => {
+        this.repairCar();
+        this.resumeDriving();
+      },
       onReturnToGarage: () => this.enterGarage(),
+      onInstallApp: () => void this.installApp(),
       onWeather: (w) => this.applyWeather(w),
       onTraffic: (t) => this.applyTrafficDensity(t),
       onQuality: (q) => this.applyQuality(q),
@@ -248,6 +255,7 @@ export class GameEngine {
         this.audio.setVolume(v, v === 0);
         this.syncHUDLabels();
       },
+      onToggleMute: () => this.toggleMute(),
     });
 
     this.touchControls = new TouchControls(document.getElementById('touch-root')!);
@@ -570,8 +578,30 @@ export class GameEngine {
     const safeLat = this.streamer.spline.getLaneOffset(safeLane);
     this.physics.reset(this.physics.s + 6, safeLat, 16);
     this.physics.updateWorldTransform(this.streamer.spline);
+    this.repairCar();
     this.cameraRig.snapTo(this.camera, this.physics, this.vehicleRig);
     this.skidMarks.clear();
+  }
+
+  private repairCar(): void {
+    if (this.vehicleRig) {
+      this.vehicleLoader.repairVehicle(this.vehicleRig);
+    }
+  }
+
+  private async installApp(): Promise<void> {
+    if (this.deferredInstallPrompt) {
+      await this.deferredInstallPrompt.prompt();
+      await this.deferredInstallPrompt.userChoice;
+      this.deferredInstallPrompt = null;
+      return;
+    }
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    if (isIOS) {
+      window.alert('iPhone / iPad par install karne ke liye:\nSafari me Share button (↑) tap karein → "Add to Home Screen" choose karein!');
+    } else {
+      window.alert('Android par install karne ke liye:\nChrome menu (⋮) tap karein → "Install app" ya "Add to Home screen" choose karein!');
+    }
   }
 
   private saveDriveProgress(): void {
@@ -671,6 +701,9 @@ export class GameEngine {
           this.collisionFlash = Math.min(0.9, 0.3 + ev.intensity * 0.6);
           this.audio.playCollision(ev.intensity);
           this.nearMissStreak = 0;
+          if (this.vehicleRig && ev.intensity > 0.18) {
+            this.vehicleLoader.applyImpactDamage(this.vehicleRig, ev.zone, ev.intensity);
+          }
         },
         (bonus) => {
           this.nearMissCount++;
@@ -774,6 +807,7 @@ export class GameEngine {
       lastNearMissBonus: this.lastNearMissBonus,
       manualMode: this.physics.manualMode,
       fps: this.currentFps,
+      damagePct: Math.round((this.vehicleRig?.damage.total ?? 0) * 100),
       collisionFlash: this.collisionFlash,
       cameraMode: this.cameraRig.mode,
       highwayName: hwCfg.name,
@@ -781,6 +815,14 @@ export class GameEngine {
       carName: this.currentCarSpec.name,
     };
     this.hud.update(snap);
+
+    // Subtle hood smoke when front end is heavily crashed
+    if (this.vehicleRig && this.vehicleRig.damage.front > 0.42 && Math.random() < 0.35) {
+      this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.38)
+        .applyQuaternion(this.physics.worldQuat)
+        .add(this.physics.worldPos);
+      this.particles.emitSmoke(this.tmpVecA, 0.75);
+    }
 
     this.renderActiveFrame();
   };
@@ -902,6 +944,14 @@ export class GameEngine {
 
     window.addEventListener('beforeunload', () => {
       this.saveDriveProgress();
+    });
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      this.deferredInstallPrompt = e as Event & {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: string }>;
+      };
     });
   }
 

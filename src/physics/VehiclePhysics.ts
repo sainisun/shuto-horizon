@@ -6,6 +6,7 @@ const AIR_DENSITY = 1.225; // kg/m^3
 
 export interface CollisionEvent {
   type: 'guardrail' | 'traffic';
+  zone: 'front' | 'rear' | 'left' | 'right';
   intensity: number; // 0..1
   worldPos: THREE.Vector3;
   normal: THREE.Vector3;

@@ -175,7 +175,7 @@ export class ProceduralTextures {
     }
 
     // Center double-yellow median separating ONCOMING left lanes from SAME-DIRECTION right lanes
-    const oncomingSplit = lanes >= 4 ? 2 : 1;
+    const oncomingSplit = lanes >= 5 ? 2 : 1;
     for (let i = 1; i < lanes; i++) {
       const lx = Math.floor(w * (shoulderRatio + (usableW * i) / lanes));
       const isMedian = i === oncomingSplit;
