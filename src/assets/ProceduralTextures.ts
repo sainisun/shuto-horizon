@@ -1,0 +1,582 @@
+import * as THREE from 'three';
+import type { HighwayConfig } from '../types';
+
+export interface PBRTextureSet {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  emissiveMap?: THREE.CanvasTexture;
+}
+
+function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  return [c, ctx];
+}
+
+function hash2d(x: number, y: number): number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+/**
+ * Generates height-to-normal canvas texture from a grayscale height canvas.
+ */
+function buildNormalFromHeight(heightData: Float32Array, w: number, h: number, strength = 2.0): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(w, h);
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const xm = (x - 1 + w) % w;
+      const xp = (x + 1) % w;
+      const ym = (y - 1 + h) % h;
+      const yp = (y + 1) % h;
+      const dx = (heightData[y * w + xp] - heightData[y * w + xm]) * strength;
+      const dy = (heightData[yp * w + x] - heightData[ym * w + x]) * strength;
+      const nx = -dx;
+      const ny = -dy;
+      const nz = 1.0;
+      const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+      const idx = (y * w + x) * 4;
+      data[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+export class ProceduralTextures {
+  private asphaltCache = new Map<string, PBRTextureSet>();
+  private concreteSet: PBRTextureSet | null = null;
+  private guardrailSet: PBRTextureSet | null = null;
+  private tunnelTileSet: PBRTextureSet | null = null;
+  private buildingWindowSet: PBRTextureSet | null = null;
+  private signCache = new Map<string, THREE.CanvasTexture>();
+  private billboardTextures: THREE.CanvasTexture[] | null = null;
+  private maxAniso: number;
+
+  constructor(maxAnisotropy = 8) {
+    this.maxAniso = Math.min(8, Math.max(1, maxAnisotropy));
+  }
+
+  public getRoadTextures(lanes: number, isWet: boolean): PBRTextureSet {
+    const key = `${lanes}_${isWet ? 'wet' : 'dry'}`;
+    const existing = this.asphaltCache.get(key);
+    if (existing) return existing;
+
+    const w = 1024;
+    const h = 512;
+    const [albedoC, aCtx] = createCanvas(w, h);
+    const [roughC, rCtx] = createCanvas(w, h);
+    const [emissiveC, eCtx] = createCanvas(w, h);
+    const heights = new Float32Array(w * h);
+
+    // Base dark aggregate asphalt
+    aCtx.fillStyle = isWet ? '#171a20' : '#24272e';
+    aCtx.fillRect(0, 0, w, h);
+
+    // Base roughness
+    rCtx.fillStyle = isWet ? '#6a6a6a' : '#d2d2d2';
+    rCtx.fillRect(0, 0, w, h);
+
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    // Fine aggregate noise + tire track polishing
+    const aImg = aCtx.getImageData(0, 0, w, h);
+    const rImg = rCtx.getImageData(0, 0, w, h);
+    const aData = aImg.data;
+    const rData = rImg.data;
+
+    const shoulderRatio = 0.085;
+    const usableW = 1 - shoulderRatio * 2;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const v = y / h;
+        const n = hash2d(x * 0.7, y * 0.7);
+        const n2 = hash2d(Math.floor(x / 3), Math.floor(y / 3));
+        const grain = (n * 0.65 + n2 * 0.35 - 0.5) * 24;
+
+        // Tire wear bands inside each lane
+        let wear = 0;
+        if (u > shoulderRatio && u < 1 - shoulderRatio) {
+          const lu = ((u - shoulderRatio) / usableW) * lanes;
+          const lf = lu - Math.floor(lu);
+          const dLeft = Math.abs(lf - 0.28);
+          const dRight = Math.abs(lf - 0.72);
+          wear = Math.max(0, 1 - dLeft * 7.5) + Math.max(0, 1 - dRight * 7.5);
+          wear = Math.min(1, wear);
+        }
+
+        // Wet puddles (smooth organic patches using trig sum)
+        let puddle = 0;
+        if (isWet) {
+          const p =
+            Math.sin(u * Math.PI * 6 + Math.sin(v * Math.PI * 2) * 1.4) *
+            Math.cos(v * Math.PI * 4 - u * 4.0) +
+            0.35 * Math.sin(u * Math.PI * 14 - v * Math.PI * 6);
+          puddle = Math.max(0, Math.min(1, (p - 0.08) * 1.7));
+        }
+
+        const idx = (y * w + x) * 4;
+        const base = isWet ? 23 : 39;
+        const darken = puddle * 7 + wear * 6;
+        aData[idx] = Math.max(8, Math.min(255, base - darken + grain * 0.45));
+        aData[idx + 1] = Math.max(8, Math.min(255, base + 1 - darken + grain * 0.45));
+        aData[idx + 2] = Math.max(10, Math.min(255, base + 5 - darken + grain * 0.48));
+        aData[idx + 3] = 255;
+
+        let roughVal = isWet ? 102 - wear * 34 - puddle * 82 : 212 - wear * 30;
+        roughVal += (n - 0.5) * 18;
+        const rv = Math.max(12, Math.min(245, roughVal));
+        rData[idx] = rv;
+        rData[idx + 1] = rv;
+        rData[idx + 2] = rv;
+        rData[idx + 3] = 255;
+
+        heights[y * w + x] = (n * 0.7 + n2 * 0.3) * (1 - puddle * 0.88);
+      }
+    }
+    aCtx.putImageData(aImg, 0, 0);
+    rCtx.putImageData(rImg, 0, 0);
+
+    // Subtle longitudinal tarmac seams
+    aCtx.fillStyle = 'rgba(0,0,0,0.28)';
+    aCtx.fillRect(Math.floor(w * shoulderRatio), 0, 3, h);
+    aCtx.fillRect(Math.floor(w * (1 - shoulderRatio)), 0, 3, h);
+
+    // Outer solid lines (Japanese highway shoulder markings)
+    const leftEdge = Math.floor(w * shoulderRatio);
+    const rightEdge = Math.floor(w * (1 - shoulderRatio));
+    aCtx.fillStyle = '#e8ecf2';
+    aCtx.fillRect(leftEdge - 7, 0, 10, h);
+    aCtx.fillRect(rightEdge - 3, 0, 10, h);
+    rCtx.fillStyle = '#808080';
+    rCtx.fillRect(leftEdge - 7, 0, 10, h);
+    rCtx.fillRect(rightEdge - 3, 0, 10, h);
+
+    // Rumble strips on outer shoulders
+    for (let y = 0; y < h; y += 22) {
+      aCtx.fillStyle = '#c8c4b8';
+      aCtx.fillRect(leftEdge - 26, y, 12, 8);
+      aCtx.fillRect(rightEdge + 14, y, 12, 8);
+    }
+
+    // Center & lane dividers (amber inner line for Japanese expressway authenticity on 4+ lanes)
+    for (let i = 1; i < lanes; i++) {
+      const lx = Math.floor(w * (shoulderRatio + (usableW * i) / lanes));
+      const isCenter = lanes % 2 === 0 && i === lanes / 2;
+      aCtx.fillStyle = isCenter ? '#e6a83a' : '#e8edf5';
+      if (isCenter && lanes === 4) {
+        // Dashed double-feeling Japanese expressway lane line
+        for (let y = 0; y < h; y += 128) {
+          aCtx.fillRect(lx - 4, y + 18, 8, 72);
+        }
+      } else {
+        for (let y = 0; y < h; y += 128) {
+          aCtx.fillRect(lx - 4, y + 16, 8, 68);
+        }
+      }
+      // Reflective cat's-eye studs
+      const studColor = isCenter ? '#ffae38' : '#d8f0ff';
+      for (let y = 64; y < h; y += 128) {
+        eCtx.fillStyle = studColor;
+        eCtx.fillRect(lx - 3, y - 5, 6, 10);
+        aCtx.fillStyle = '#ffffff';
+        aCtx.fillRect(lx - 3, y - 4, 6, 8);
+      }
+    }
+
+    // Shoulder edge reflective studs
+    for (let y = 40; y < h; y += 128) {
+      eCtx.fillStyle = '#ff6a33';
+      eCtx.fillRect(leftEdge - 6, y, 6, 9);
+      eCtx.fillStyle = '#e8f6ff';
+      eCtx.fillRect(rightEdge + 1, y, 6, 9);
+    }
+
+    const map = new THREE.CanvasTexture(albedoC);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAniso;
+
+    const roughnessMap = new THREE.CanvasTexture(roughC);
+    roughnessMap.wrapS = THREE.RepeatWrapping;
+    roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+    roughnessMap.anisotropy = this.maxAniso;
+
+    const emissiveMap = new THREE.CanvasTexture(emissiveC);
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+    emissiveMap.wrapT = THREE.RepeatWrapping;
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, isWet ? 1.1 : 1.85);
+    normalMap.anisotropy = this.maxAniso;
+
+    const set: PBRTextureSet = { map, normalMap, roughnessMap, emissiveMap };
+    this.asphaltCache.set(key, set);
+    return set;
+  }
+
+  public getConcreteTextures(): PBRTextureSet {
+    if (this.concreteSet) return this.concreteSet;
+    const w = 512;
+    const h = 256;
+    const [aC, aCtx] = createCanvas(w, h);
+    const [rC, rCtx] = createCanvas(w, h);
+    const heights = new Float32Array(w * h);
+
+    aCtx.fillStyle = '#6c7076';
+    aCtx.fillRect(0, 0, w, h);
+    rCtx.fillStyle = '#dcdcdc';
+    rCtx.fillRect(0, 0, w, h);
+
+    const aImg = aCtx.getImageData(0, 0, w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const n = hash2d(x * 0.8, y * 0.8);
+        const streak = Math.sin((x / w) * Math.PI * 18) * 4 + (y / h) * -18;
+        const val = Math.max(45, Math.min(185, 118 + (n - 0.5) * 26 + streak));
+        const idx = (y * w + x) * 4;
+        aImg.data[idx] = val;
+        aImg.data[idx + 1] = val + 2;
+        aImg.data[idx + 2] = val + 5;
+        aImg.data[idx + 3] = 255;
+        heights[y * w + x] = n;
+      }
+    }
+    aCtx.putImageData(aImg, 0, 0);
+
+    // Panel joints & hazard base line
+    aCtx.strokeStyle = 'rgba(30,32,36,0.55)';
+    aCtx.lineWidth = 3;
+    for (let x = 0; x < w; x += 128) {
+      aCtx.beginPath();
+      aCtx.moveTo(x, 0);
+      aCtx.lineTo(x, h);
+      aCtx.stroke();
+    }
+    // Red/white reflector stripe at top edge of viaduct barrier
+    for (let x = 0; x < w; x += 64) {
+      aCtx.fillStyle = (x / 64) % 2 === 0 ? '#d9dde2' : '#cf4738';
+      aCtx.fillRect(x, 12, 32, 12);
+    }
+
+    const map = new THREE.CanvasTexture(aC);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAniso;
+
+    const roughnessMap = new THREE.CanvasTexture(rC);
+    roughnessMap.wrapS = THREE.RepeatWrapping;
+    roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, 1.4);
+    this.concreteSet = { map, normalMap, roughnessMap };
+    return this.concreteSet;
+  }
+
+  public getGuardrailTextures(): PBRTextureSet {
+    if (this.guardrailSet) return this.guardrailSet;
+    const w = 256;
+    const h = 128;
+    const [aC, aCtx] = createCanvas(w, h);
+    const [rC, rCtx] = createCanvas(w, h);
+    const heights = new Float32Array(w * h);
+
+    const grad = aCtx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#c8cfd8');
+    grad.addColorStop(0.25, '#8c949f');
+    grad.addColorStop(0.5, '#d7dde5');
+    grad.addColorStop(0.75, '#7e8690');
+    grad.addColorStop(1, '#b5bcc7');
+    aCtx.fillStyle = grad;
+    aCtx.fillRect(0, 0, w, h);
+
+    rCtx.fillStyle = '#5e5e5e';
+    rCtx.fillRect(0, 0, w, h);
+
+    for (let y = 0; y < h; y++) {
+      const wave = Math.sin((y / h) * Math.PI * 4) * 0.5 + 0.5;
+      for (let x = 0; x < w; x++) {
+        heights[y * w + x] = wave + (hash2d(x, y) - 0.5) * 0.1;
+      }
+    }
+
+    const map = new THREE.CanvasTexture(aC);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+
+    const roughnessMap = new THREE.CanvasTexture(rC);
+    roughnessMap.wrapS = THREE.RepeatWrapping;
+    roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, 2.2);
+    this.guardrailSet = { map, normalMap, roughnessMap };
+    return this.guardrailSet;
+  }
+
+  public getTunnelTileTextures(): PBRTextureSet {
+    if (this.tunnelTileSet) return this.tunnelTileSet;
+    const w = 512;
+    const h = 512;
+    const [aC, aCtx] = createCanvas(w, h);
+    const [rC, rCtx] = createCanvas(w, h);
+    const heights = new Float32Array(w * h);
+
+    aCtx.fillStyle = '#757678';
+    aCtx.fillRect(0, 0, w, h);
+    rCtx.fillStyle = '#999999';
+    rCtx.fillRect(0, 0, w, h);
+
+    // Lower tiled dado band (characteristic Japanese tunnel panels)
+    aCtx.fillStyle = '#9ca1a6';
+    aCtx.fillRect(0, h * 0.45, w, h * 0.55);
+
+    aCtx.strokeStyle = 'rgba(35,38,42,0.55)';
+    aCtx.lineWidth = 2;
+    for (let y = 0; y < h; y += 32) {
+      aCtx.beginPath();
+      aCtx.moveTo(0, y);
+      aCtx.lineTo(w, y);
+      aCtx.stroke();
+    }
+    for (let x = 0; x < w; x += 64) {
+      aCtx.beginPath();
+      aCtx.moveTo(x, 0);
+      aCtx.lineTo(x, h);
+      aCtx.stroke();
+    }
+    // Safety stripe
+    aCtx.fillStyle = '#d98a2b';
+    aCtx.fillRect(0, h * 0.72, w, 14);
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const grout = y % 32 < 2 || x % 64 < 2 ? -0.3 : 0;
+        heights[y * w + x] = 0.5 + grout + (hash2d(x, y) - 0.5) * 0.08;
+      }
+    }
+
+    const map = new THREE.CanvasTexture(aC);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAniso;
+
+    const roughnessMap = new THREE.CanvasTexture(rC);
+    roughnessMap.wrapS = THREE.RepeatWrapping;
+    roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, 1.5);
+    this.tunnelTileSet = { map, normalMap, roughnessMap };
+    return this.tunnelTileSet;
+  }
+
+  public getBuildingWindowTextures(): PBRTextureSet {
+    if (this.buildingWindowSet) return this.buildingWindowSet;
+    const w = 512;
+    const h = 512;
+    const [aC, aCtx] = createCanvas(w, h);
+    const [eC, eCtx] = createCanvas(w, h);
+    const [rC, rCtx] = createCanvas(w, h);
+    const heights = new Float32Array(w * h);
+
+    aCtx.fillStyle = '#181e28';
+    aCtx.fillRect(0, 0, w, h);
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+    rCtx.fillStyle = '#404040';
+    rCtx.fillRect(0, 0, w, h);
+
+    const cols = 12;
+    const rows = 20;
+    const cellW = w / cols;
+    const cellH = h / rows;
+
+    const palette = ['#ffe4b5', '#ffd394', '#cce6ff', '#a8d8ff', '#fff5e0', '#ffb870'];
+
+    for (let ry = 0; ry < rows; ry++) {
+      const floorLit = hash2d(ry * 3.1, 9.7);
+      for (let cx = 0; cx < cols; cx++) {
+        const px = cx * cellW + 5;
+        const py = ry * cellH + 5;
+        const pw = cellW - 10;
+        const ph = cellH - 9;
+
+        const rnd = hash2d(cx * 1.7 + 4, ry * 2.3 + 11);
+        const isLit = rnd < 0.34 + floorLit * 0.22;
+
+        aCtx.fillStyle = isLit ? '#3a4a62' : '#0f1520';
+        aCtx.fillRect(px, py, pw, ph);
+        rCtx.fillStyle = '#1e1e1e';
+        rCtx.fillRect(px, py, pw, ph);
+
+        if (isLit) {
+          const col = palette[Math.floor(hash2d(cx, ry) * palette.length)];
+          eCtx.fillStyle = col;
+          eCtx.globalAlpha = 0.55 + hash2d(cx + 9, ry + 3) * 0.45;
+          eCtx.fillRect(px + 2, py + 2, pw - 4, ph - 4);
+          eCtx.globalAlpha = 1;
+        }
+      }
+    }
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const inMullion = x % Math.floor(cellW) < 4 || y % Math.floor(cellH) < 4;
+        heights[y * w + x] = inMullion ? 0.9 : 0.2;
+      }
+    }
+
+    const map = new THREE.CanvasTexture(aC);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+
+    const emissiveMap = new THREE.CanvasTexture(eC);
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+    emissiveMap.wrapT = THREE.RepeatWrapping;
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+    const roughnessMap = new THREE.CanvasTexture(rC);
+    roughnessMap.wrapS = THREE.RepeatWrapping;
+    roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, 1.2);
+    this.buildingWindowSet = { map, normalMap, roughnessMap, emissiveMap };
+    return this.buildingWindowSet;
+  }
+
+  public getHighwaySignTexture(hw: HighwayConfig, destIndex: number): THREE.CanvasTexture {
+    const key = `${hw.id}_${destIndex}`;
+    const existing = this.signCache.get(key);
+    if (existing) return existing;
+
+    const w = 1024;
+    const h = 256;
+    const [canvas, ctx] = createCanvas(w, h);
+
+    // Iconic Japanese Expressway Green
+    ctx.fillStyle = '#0e5b3a';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#f2f5f3';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
+
+    // Route badge
+    ctx.fillStyle = hw.id === 'shuto' ? '#0b4a90' : hw.id === 'wangan' ? '#0f7a8f' : hw.id === 'hakone' ? '#1f7245' : '#b84f18';
+    ctx.fillRect(42, 46, 152, 164);
+    ctx.strokeStyle = '#f2f5f3';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(42, 46, 152, 164);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 64px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(hw.signPrefix, 118, 128);
+
+    const destA = hw.signDestinations[destIndex % hw.signDestinations.length];
+    const destB = hw.signDestinations[(destIndex + 1) % hw.signDestinations.length];
+
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 58px Inter, sans-serif';
+    ctx.fillText(destA, 234, 102);
+
+    ctx.font = '600 40px Inter, sans-serif';
+    ctx.fillStyle = '#d4e9dd';
+    ctx.fillText(`${destB}   →`, 234, 174);
+
+    // Downward lane arrows on right
+    ctx.fillStyle = '#f2f5f3';
+    for (let i = 0; i < 2; i++) {
+      const ax = w - 180 + i * 90;
+      ctx.fillRect(ax - 8, 70, 16, 86);
+      ctx.beginPath();
+      ctx.moveTo(ax, 194);
+      ctx.lineTo(ax - 28, 144);
+      ctx.lineTo(ax + 28, 144);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.maxAniso;
+    this.signCache.set(key, tex);
+    return tex;
+  }
+
+  public getBillboardTextures(): THREE.CanvasTexture[] {
+    if (this.billboardTextures) return this.billboardTextures;
+    const designs = [
+      { bg: '#0c1729', accent: '#00d9ff', line1: 'APEX MOTORSPORT', line2: '東京スピード' },
+      { bg: '#220b12', accent: '#ff4252', line1: 'KUROHA TURBO', line2: '黒羽ターボ R35' },
+      { bg: '#1e1306', accent: '#ffb02e', line1: 'SHUTO EXPRESS', line2: '首都高速 24H' },
+      { bg: '#091f1a', accent: '#3ef0b4', line1: 'SOLAR EV-X', line2: '次世代ハイパー' },
+      { bg: '#1b1c24', accent: '#f2f5f8', line1: 'VALKYRIE AERO', line2: '極限ダウンフォース' },
+    ];
+
+    this.billboardTextures = designs.map((d) => {
+      const [c, ctx] = createCanvas(512, 256);
+      ctx.fillStyle = d.bg;
+      ctx.fillRect(0, 0, 512, 256);
+      ctx.fillStyle = d.accent;
+      ctx.fillRect(0, 0, 512, 16);
+      ctx.fillRect(0, 240, 512, 16);
+      ctx.fillRect(28, 56, 8, 144);
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 48px Inter, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(d.line1, 56, 114);
+      ctx.font = 'bold 42px Inter, sans-serif';
+      ctx.fillStyle = d.accent;
+      ctx.fillText(d.line2, 56, 178);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    });
+    return this.billboardTextures;
+  }
+
+  public dispose(): void {
+    const disposeSet = (s: PBRTextureSet | null) => {
+      if (!s) return;
+      s.map.dispose();
+      s.normalMap.dispose();
+      s.roughnessMap.dispose();
+      s.emissiveMap?.dispose();
+    };
+    this.asphaltCache.forEach(disposeSet);
+    this.asphaltCache.clear();
+    disposeSet(this.concreteSet);
+    disposeSet(this.guardrailSet);
+    disposeSet(this.tunnelTileSet);
+    disposeSet(this.buildingWindowSet);
+    this.signCache.forEach((t) => t.dispose());
+    this.signCache.clear();
+    this.billboardTextures?.forEach((t) => t.dispose());
+  }
+}
