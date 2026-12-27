@@ -78,7 +78,7 @@ export class TrafficManager {
   private glassMat = new THREE.MeshStandardMaterial({ color: '#0f1726', roughness: 0.08, metalness: 0.72 });
   private tireMat = new THREE.MeshStandardMaterial({ color: '#141518', roughness: 0.85 });
   private rimMat = new THREE.MeshStandardMaterial({ color: '#b8c2d0', roughness: 0.25, metalness: 0.9 });
-  private headlightMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff4d4', emissiveIntensity: 3.6 });
+  private headlightMat = new THREE.MeshStandardMaterial({ color: '#f4fbff', emissive: '#e6f5ff', emissiveIntensity: 4.0 });
   private wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 14);
   private tmpPos = new THREE.Vector3();
   private tmpBasis = new THREE.Matrix4();

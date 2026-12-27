@@ -52,10 +52,11 @@ export class ParticleSystem {
     geo.setAttribute('size', new THREE.BufferAttribute(this.sizes, 1));
 
     const mat = new THREE.PointsMaterial({
-      size: 0.7,
+      size: 0.72,
+      map: this.createSoftParticleTexture(),
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.62,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
@@ -63,6 +64,23 @@ export class ParticleSystem {
 
     this.points = new THREE.Points(geo, mat);
     this.points.frustumCulled = false;
+  }
+
+  private createSoftParticleTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,1.0)');
+    grad.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+    grad.addColorStop(0.7, 'rgba(255,255,255,0.14)');
+    grad.addColorStop(1, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   private alloc(): Particle {
@@ -102,17 +120,17 @@ export class ParticleSystem {
     p.color.setRGB(0.45, 0.47, 0.52);
   }
 
-  public emitSpray(origin: THREE.Vector3, count = 2): void {
+  public emitSpray(origin: THREE.Vector3, count = 1): void {
     for (let i = 0; i < count; i++) {
       const p = this.alloc();
       p.kind = 'spray';
       p.life = 0;
-      p.maxLife = 0.35 + Math.random() * 0.25;
+      p.maxLife = 0.28 + Math.random() * 0.22;
       p.pos.copy(origin);
-      p.vel.set((Math.random() - 0.5) * 2.2, 1.5 + Math.random() * 2.6, (Math.random() - 0.5) * 2.2);
-      p.gravity = -5.5;
-      p.size = 0.9;
-      p.color.setRGB(0.55, 0.68, 0.82);
+      p.vel.set((Math.random() - 0.5) * 1.8, 1.0 + Math.random() * 1.8, (Math.random() - 0.5) * 1.6);
+      p.gravity = -4.5;
+      p.size = 0.65;
+      p.color.setRGB(0.28, 0.36, 0.48);
     }
   }
 
