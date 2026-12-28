@@ -75,11 +75,11 @@ export class EnvironmentLoader {
           float h = clamp(dir.y, 0.0, 1.0);
           vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.55));
 
-          // Sun / Moon disc + atmospheric Rayleigh halo + subtle lens glare
+          // Sun / Moon disc + natural photographic Rayleigh halo
           float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float glow = pow(sunDot, mix(10.0, 44.0, uIsNight)) * mix(0.75, 0.25, uIsNight);
-          float wideGlow = pow(sunDot, 3.0) * mix(0.26, 0.05, uIsNight);
-          float disc = smoothstep(0.9962, 0.9992, sunDot) * mix(2.2, 0.75, uIsNight);
+          float glow = pow(sunDot, mix(14.0, 48.0, uIsNight)) * mix(0.46, 0.22, uIsNight);
+          float wideGlow = pow(sunDot, 3.5) * mix(0.16, 0.04, uIsNight);
+          float disc = smoothstep(0.9974, 0.9994, sunDot) * mix(1.25, 0.72, uIsNight);
           col += uSunColor * (glow + wideGlow + disc);
 
           // Moving layered volumetric-feel FBM clouds
@@ -89,15 +89,27 @@ export class EnvironmentLoader {
             float n2 = fbm(cuv * 2.1 - vec2(uTime * 0.008, 0.0));
             float cloud = smoothstep(0.46 - uCloudCover * 0.18, 0.82, n * 0.72 + n2 * 0.28);
             float horizonFade = smoothstep(0.025, 0.24, dir.y);
-            vec3 cloudLight = mix(vec3(0.96, 0.97, 1.0), uSunColor, 0.35 + pow(sunDot, 4.0) * 0.5);
-            vec3 cloudDark = mix(vec3(0.42, 0.48, 0.58), uTopColor * 0.65, 0.55);
+            vec3 cloudLight = mix(vec3(0.94, 0.95, 0.98), uSunColor, 0.28 + pow(sunDot, 4.0) * 0.42);
+            vec3 cloudDark = mix(vec3(0.36, 0.42, 0.54), uTopColor * 0.65, 0.58);
             if (uIsNight > 0.5) {
               cloudLight = vec3(0.18, 0.23, 0.34) + uSunColor * pow(sunDot, 6.0) * 0.25;
               cloudDark = vec3(0.05, 0.08, 0.14);
             }
-            vec3 cloudCol = mix(cloudDark, cloudLight, smoothstep(0.25, 0.85, n2 + pow(sunDot, 3.0) * 0.35));
-            col = mix(col, cloudCol, cloud * horizonFade * mix(0.82, 0.48, uIsNight));
+            vec3 cloudCol = mix(cloudDark, cloudLight, smoothstep(0.25, 0.85, n2 + pow(sunDot, 3.0) * 0.32));
+            col = mix(col, cloudCol, cloud * horizonFade * mix(0.78, 0.48, uIsNight));
           }
+
+          // Distant mountain / coastal skyline silhouette so the horizon has real depth
+          float az = atan(dir.z, dir.x);
+          float ridge = 0.012 + 0.028 * abs(sin(az * 3.0 + 0.7)) * abs(cos(az * 7.0 - 0.4))
+                      + 0.016 * smoothstep(0.45, 0.95, sin(az * 17.0) * cos(az * 11.0));
+          float ridgeMask = 1.0 - smoothstep(ridge - 0.004, ridge + 0.014, dir.y);
+          vec3 ridgeCol = mix(uHorizonColor * 0.52 + uTopColor * 0.24, vec3(0.04, 0.06, 0.11), uIsNight);
+          col = mix(col, ridgeCol, ridgeMask * smoothstep(-0.08, 0.005, dir.y) * 0.78);
+
+          // Subtle atmospheric horizon mist softening the bridge-to-sky transition
+          float mist = exp(-abs(dir.y) * 14.0);
+          col = mix(col, mix(uHorizonColor * 0.88, vec3(0.18, 0.12, 0.12), uIsNight * 0.75), mist * 0.32);
 
           // Twinkling stars at night
           if (uIsNight > 0.5 && dir.y > 0.08) {

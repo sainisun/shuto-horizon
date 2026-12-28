@@ -224,15 +224,21 @@ export class GameEngine {
     // Cinematic Post-Processing Pipeline: Render -> Bloom -> Color Grade / Vignette / Chromatic Aberration!
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(this.driveScene, this.camera);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.55, 0.48, 0.74);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
+      0.36,
+      0.42,
+      0.86
+    );
     this.fxPass = new ShaderPass(CinematicFXShader);
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.fxPass);
 
+    const initShadowSize = QUALITY_PRESETS[this.currentQuality].shadowMapSize;
     this.sunLight = new THREE.DirectionalLight('#fff2dd', 1.8);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(initShadowSize, initShadowSize);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 160;
     const sd = 48;
@@ -694,6 +700,11 @@ export class GameEngine {
     const wCfg = WEATHER_CONFIGS[this.currentWeather];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, qCfg.dprMax));
     this.renderer.shadowMap.enabled = qCfg.shadows;
+    if (this.sunLight.shadow.mapSize.x !== qCfg.shadowMapSize) {
+      this.sunLight.shadow.mapSize.set(qCfg.shadowMapSize, qCfg.shadowMapSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
     this.bloomPass.enabled = qCfg.bloom;
     this.weatherEffects.setRain(wCfg.isWet, qCfg.rainCount);
     this.weatherEffects.setSnow(wCfg.isSnow, qCfg.id === 'low' ? 320 : 680);
@@ -1363,6 +1374,8 @@ export class GameEngine {
     while (this.accumulator >= FIXED_DT && steps < 6) {
       this.physics.step(FIXED_DT, this.input, this.streamer.spline, wCfg.gripMultiplier, locked);
       if (this.physics.shiftPopEvent) this.audio.playShiftPop();
+      if (this.physics.downshiftBlipEvent) this.audio.playDownshiftBlip();
+      if (this.physics.liftOffCrackleEvent) this.audio.playLiftOffCrackle();
 
       if (this.physics.justLandedIntensity > 0) {
         const intensity = this.physics.justLandedIntensity;
@@ -1480,7 +1493,19 @@ export class GameEngine {
     this.cameraRig.update(rawDt, this.camera, this.physics, this.vehicleRig);
 
     const closestTrafficDist = this.traffic.getClosestPassingDistance(this.physics);
-    this.audio.update(this.physics.getSpeedKmh(), this.physics.rpm, this.physics.spec.maxRpm, this.physics.throttle, this.physics.drifting, this.physics.nitroActive, inTunnel, closestTrafficDist, true);
+    this.audio.update(
+      this.physics.getSpeedKmh(),
+      this.physics.rpm,
+      this.physics.spec.maxRpm,
+      this.physics.throttle,
+      this.physics.drifting,
+      this.physics.nitroActive,
+      inTunnel,
+      closestTrafficDist,
+      true,
+      this.physics.turboBoost,
+      this.physics.onRumbleStrip
+    );
 
     const hwCfg = HIGHWAYS[this.currentHighwayId];
     const lvCfg = getLevelConfig(this.currentLevel);
@@ -1886,7 +1911,7 @@ export class GameEngine {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
       this.composer.setSize(w, h);
-      this.bloomPass.setSize(w, h);
+      this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
       this.weatherEffects.resizeSpeedCanvas();
     });
 

@@ -134,15 +134,15 @@ export class ProceduralTextures {
         }
 
         const idx = (y * w + x) * 4;
-        const base = isWet ? 23 : 39;
-        const darken = puddle * 7 + wear * 6;
-        aData[idx] = Math.max(8, Math.min(255, base - darken + grain * 0.45));
-        aData[idx + 1] = Math.max(8, Math.min(255, base + 1 - darken + grain * 0.45));
-        aData[idx + 2] = Math.max(10, Math.min(255, base + 5 - darken + grain * 0.48));
+        const base = isWet ? 34 : 56;
+        const darken = puddle * 9 + wear * 7;
+        aData[idx] = Math.max(12, Math.min(255, base - darken + grain * 0.58));
+        aData[idx + 1] = Math.max(13, Math.min(255, base + 1 - darken + grain * 0.58));
+        aData[idx + 2] = Math.max(16, Math.min(255, base + 5 - darken + grain * 0.62));
         aData[idx + 3] = 255;
 
-        let roughVal = isWet ? 102 - wear * 34 - puddle * 82 : 212 - wear * 30;
-        roughVal += (n - 0.5) * 18;
+        let roughVal = isWet ? 96 - wear * 36 - puddle * 82 : 196 - wear * 38;
+        roughVal += (n - 0.5) * 22;
         const rv = Math.max(12, Math.min(245, roughVal));
         rData[idx] = rv;
         rData[idx + 1] = rv;
