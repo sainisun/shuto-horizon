@@ -50,6 +50,7 @@ const DEFAULT_SAVE: SaveData = {
   steerSensitivity: 1.0,
   steeringMode: 'buttons',
   manualTransmission: false,
+  simMode: false,
   language: 'en',
 };
 

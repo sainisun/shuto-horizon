@@ -21,6 +21,7 @@ export interface PauseMenuCallbacks {
   onRecenterTilt: () => void;
   onToggleMusic: () => void;
   onToggleHaptics: () => void;
+  onToggleSimMode: () => void;
   onSensitivity: (v: number) => void;
   onToggleLang: () => void;
   onInstallApp: () => void;
@@ -109,6 +110,7 @@ export class PauseMenu {
           <div class="setting-label-row">
             <span class="setting-label">Audio (${save.muted ? 'Muted' : `${Math.round(save.volume * 100)}%`})</span>
             <div style="display:flex;gap:5px">
+              <button type="button" class="seg-btn mini ${save.simMode ? 'active' : ''}" id="pause-sim-btn">${save.simMode ? 'SIM' : 'ARC'}</button>
               <button type="button" class="seg-btn mini ${save.musicEnabled ? 'active' : ''}" id="pause-music-btn">♪ ${save.musicEnabled ? 'ON' : 'OFF'}</button>
               <button type="button" class="seg-btn mini ${save.hapticsEnabled ? 'active' : ''}" id="pause-hap-btn">VIB</button>
               <button type="button" class="seg-btn mini ${save.muted ? 'active' : ''}" id="pause-mute-btn">${save.muted ? 'UNMUTE' : 'MUTE'}</button>
@@ -161,6 +163,10 @@ export class PauseMenu {
     });
     this.layer.querySelector('#pause-sens-slider')!.addEventListener('input', (e) => {
       this.cb.onSensitivity(parseFloat((e.target as HTMLInputElement).value));
+    });
+    this.layer.querySelector('#pause-sim-btn')!.addEventListener('click', () => {
+      this.cb.onToggleSimMode();
+      this.show({ ...save, simMode: !save.simMode }, isFreeRoam, tiltEnabled);
     });
     this.layer.querySelector('#pause-music-btn')!.addEventListener('click', () => {
       this.cb.onToggleMusic();

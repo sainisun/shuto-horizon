@@ -371,14 +371,36 @@ export class TrafficManager {
     };
   }
 
-  public update(dt: number, playerS: number, spline: SplineRoad, isNight: boolean): void {
-    this.blinkPhase += dt * 4.2;
+  public update(dt: number, playerS: number, spline: SplineRoad, isNight: boolean, heatLevel = 0, playerLat = 0): void {
+    this.blinkPhase += dt * (heatLevel > 0 ? 6.4 : 4.2);
     const blinkOn = Math.sin(this.blinkPhase * Math.PI) > 0;
     this.headlightMat.emissiveIntensity = isNight ? 4.2 : 1.5;
 
     let activeCount = 0;
     for (const v of this.pool) if (v.active) activeCount++;
     const oncomingCount = this.getOncomingLaneCount();
+
+    // Pick ONE same-direction police unit to actively pursue the player when heatLevel >= 1
+    let chaser: TrafficVehicle | null = null;
+    if (heatLevel >= 1) {
+      for (const v of this.pool) {
+        if (v.active && v.kind === 'police' && !v.isOncoming) {
+          chaser = v;
+          break;
+        }
+      }
+      if (!chaser) {
+        chaser = this.pool.find((v) => v.kind === 'police') ?? null;
+        if (chaser) {
+          chaser.active = true;
+          chaser.isOncoming = false;
+          chaser.s = playerS - 38;
+          chaser.lateral = THREE.MathUtils.clamp(playerLat + 2.8, -spline.halfRoadWidth + 2, spline.halfRoadWidth - 2);
+          chaser.speedMs = 45;
+          chaser.nearMissedByPlayer = true;
+        }
+      }
+    }
 
     for (const v of this.pool) {
       if (!v.active && activeCount < this.activeTargetCount) {
@@ -388,46 +410,64 @@ export class TrafficManager {
       }
       if (!v.active) continue;
 
-      if (v.s < playerS - 45 || v.s > playerS + 490) {
+      const isChaser = chaser !== null && v.id === chaser.id;
+      if (!isChaser && (v.s < playerS - 45 || v.s > playerS + 490)) {
         const lane = Math.floor(Math.random() * this.config.lanes);
         this.placeVehicle(v, playerS, 220 + Math.random() * 240, lane, spline);
       }
 
-      // Safe following distance
-      let desiredSpeed = v.targetSpeedMs;
-      v.braking = false;
-      for (const other of this.pool) {
-        if (!other.active || other.id === v.id || other.isOncoming !== v.isOncoming) continue;
-        const ds = v.isOncoming ? v.s - other.s : other.s - v.s;
-        if (ds > 0 && ds < 40 && Math.abs(other.lateral - v.lateral) < 2.2) {
-          desiredSpeed = Math.abs(other.speedMs) * 0.9 * (v.isOncoming ? -1 : 1);
-          v.braking = true;
+      if (isChaser) {
+        // Rubber-banded police interceptor pursuit behind/alongside player
+        const gap = playerS - v.s;
+        if (gap > 160 || gap < -70) {
+          v.s = playerS - 34;
         }
-      }
-      v.speedMs = THREE.MathUtils.lerp(v.speedMs, desiredSpeed, Math.min(1, dt * 3.0));
-      v.s += v.speedMs * dt;
-
-      // Occasional lane changes only within same-direction lanes
-      if (!v.isOncoming && this.config.lanes - oncomingCount >= 2) {
-        v.laneChangeTimer -= dt;
-        const targetLat = spline.getLaneOffset(v.targetLane);
+        const chaseSpeed = (52 + heatLevel * 12) + THREE.MathUtils.clamp(gap * 0.55, -14, 28);
+        v.speedMs = THREE.MathUtils.lerp(v.speedMs, chaseSpeed, Math.min(1, dt * 3.2));
+        v.s += v.speedMs * dt;
+        const targetOffset = Math.abs(gap) < 9 ? (playerLat > 0 ? -3.0 : 3.0) : 0;
+        const targetLat = THREE.MathUtils.clamp(playerLat + targetOffset, -spline.halfRoadWidth + 2.0, spline.halfRoadWidth - 2.0);
         const latDiff = targetLat - v.lateral;
-
-        if (v.laneChangeTimer <= 0 && Math.abs(latDiff) < 0.08) {
-          v.laneChangeTimer = 7 + Math.random() * 8;
-          const dir = Math.random() > 0.5 ? 1 : -1;
-          const candLane = v.targetLane + dir;
-          if (candLane >= oncomingCount && candLane < this.config.lanes) {
-            if (this.isSpotClear(v.s, candLane, spline, v.id)) {
-              v.targetLane = candLane;
-              v.signalDir = dir > 0 ? 1 : -1;
-            }
+        v.lateral += Math.sign(latDiff) * Math.min(Math.abs(latDiff), dt * (4.2 + heatLevel * 1.1));
+        v.braking = gap < 2;
+        v.signalDir = 0;
+      } else {
+        // Safe following distance
+        let desiredSpeed = v.targetSpeedMs;
+        v.braking = false;
+        for (const other of this.pool) {
+          if (!other.active || other.id === v.id || other.isOncoming !== v.isOncoming) continue;
+          const ds = v.isOncoming ? v.s - other.s : other.s - v.s;
+          if (ds > 0 && ds < 40 && Math.abs(other.lateral - v.lateral) < 2.2) {
+            desiredSpeed = Math.abs(other.speedMs) * 0.9 * (v.isOncoming ? -1 : 1);
+            v.braking = true;
           }
         }
-        if (Math.abs(latDiff) > 0.05) {
-          v.lateral += Math.sign(latDiff) * Math.min(Math.abs(latDiff), dt * 2.1);
-        } else {
-          v.signalDir = 0;
+        v.speedMs = THREE.MathUtils.lerp(v.speedMs, desiredSpeed, Math.min(1, dt * 3.0));
+        v.s += v.speedMs * dt;
+
+        // Occasional lane changes only within same-direction lanes
+        if (!v.isOncoming && this.config.lanes - oncomingCount >= 2) {
+          v.laneChangeTimer -= dt;
+          const targetLat = spline.getLaneOffset(v.targetLane);
+          const latDiff = targetLat - v.lateral;
+
+          if (v.laneChangeTimer <= 0 && Math.abs(latDiff) < 0.08) {
+            v.laneChangeTimer = 7 + Math.random() * 8;
+            const dir = Math.random() > 0.5 ? 1 : -1;
+            const candLane = v.targetLane + dir;
+            if (candLane >= oncomingCount && candLane < this.config.lanes) {
+              if (this.isSpotClear(v.s, candLane, spline, v.id)) {
+                v.targetLane = candLane;
+                v.signalDir = dir > 0 ? 1 : -1;
+              }
+            }
+          }
+          if (Math.abs(latDiff) > 0.05) {
+            v.lateral += Math.sign(latDiff) * Math.min(Math.abs(latDiff), dt * 2.1);
+          } else {
+            v.signalDir = 0;
+          }
         }
       }
 
@@ -435,7 +475,7 @@ export class TrafficManager {
       v.leftSignalMat.color.set(v.signalDir === -1 && blinkOn ? '#ffaa00' : '#3a2200');
       v.rightSignalMat.color.set(v.signalDir === 1 && blinkOn ? '#ffaa00' : '#3a2200');
       if (v.sirenRedMat && v.sirenBlueMat) {
-        const fast = Math.sin(this.blinkPhase * 3.8) > 0;
+        const fast = Math.sin(this.blinkPhase * (isChaser ? 6.5 : 3.8)) > 0;
         v.sirenRedMat.color.set(fast ? '#ff2020' : '#400808');
         v.sirenBlueMat.color.set(fast ? '#081840' : '#22aaff');
       }

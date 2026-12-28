@@ -73,6 +73,7 @@ export class VehiclePhysics {
   public brakeTemp = 0;
 
   // Sim feel state: turbo spool, longitudinal G, shoulder rumble, lift-off & downshift events
+  public simMode = false;
   public turboBoost = 0; // 0..1 progressive spool lag
   public longAccel = 0; // m/s^2 for camera G-force surge & weight transfer
   public onRumbleStrip = false;
@@ -352,14 +353,17 @@ export class VehiclePhysics {
       // Brush-style grip falloff once tires slide past peak slip angle
       const slipFalloff = absSlip <= slipPeak ? 1.0 : Math.max(0.58, 1.0 - (absSlip - slipPeak) * 0.65);
 
-      const handbrakeBoost = effHandbrake ? 1.48 : 1.0;
-      const gripResponse = THREE.MathUtils.clamp(gripMultiplier * surfaceGrip * this.gripUpgradeMult * downforceGrip * slipFalloff, 0.56, 1.24);
-      const turnInMult = 1.0 + weightShift * 0.55;
+      const handbrakeBoost = effHandbrake ? (this.simMode ? 1.62 : 1.48) : 1.0;
+      const simGripTrim = this.simMode ? 0.90 : 1.0;
+      const brakeSlideLoss = this.simMode && effBrake > 0.55 && Math.abs(steerInput) > 0.2 ? 0.84 : 1.0;
+      const gripResponse = THREE.MathUtils.clamp(gripMultiplier * surfaceGrip * this.gripUpgradeMult * downforceGrip * slipFalloff * simGripTrim * brakeSlideLoss, 0.52, 1.24);
+      const turnInMult = 1.0 + weightShift * (this.simMode ? 0.72 : 0.55);
       const desiredLateralVel = steerInput * (14.2 + Math.min(9.5, speedKmh / 32)) * speedFactor * handbrakeBoost * turnInMult * (0.86 + 0.14 * gripResponse) * (this.gear === -1 ? -0.65 : 1.0);
-      const latLerpRate = effHandbrake ? 3.8 : (9.8 * gripResponse);
+      const latLerpRate = effHandbrake ? (this.simMode ? 3.2 : 3.8) : ((this.simMode ? 8.2 : 9.8) * gripResponse);
       this.speedLateral = THREE.MathUtils.lerp(this.speedLateral, desiredLateralVel, Math.min(1, dt * latLerpRate));
 
-      const tailLoose = effHandbrake ? 0.58 : (weightShift > 0.08 ? 0.30 : 0.20) + (this.drifting ? 0.22 : 0);
+      const simTailMult = this.simMode ? 1.28 : 1.0;
+      const tailLoose = (effHandbrake ? 0.58 : (weightShift > 0.08 ? 0.30 : 0.20) + (this.drifting ? 0.22 : 0)) * simTailMult;
       const targetHeading = THREE.MathUtils.clamp(-steerInput * tailLoose * speedFactor, -0.96, 0.96);
       const headingRate = effHandbrake ? 5.8 : 7.6 * gripResponse;
       this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, targetHeading, Math.min(1, dt * headingRate));
