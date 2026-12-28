@@ -281,6 +281,7 @@ export interface SaveData {
   steerSensitivity: number; // 0.5..1.6
   steeringMode: SteeringMode;
   manualTransmission: boolean;
+  simMode?: boolean;
   language: LanguageCode;
 }
 
@@ -350,6 +351,7 @@ export interface TelemetrySnapshot {
   credits: number;
   weatherLabel: string;
   musicEnabled: boolean;
+  heatLevel?: number;
   language: LanguageCode;
 }
 

@@ -1045,11 +1045,11 @@ export class VehicleLoader {
     }
   }
 
-  public setLightsState(rig: VehicleRig, headlightsOn: boolean, braking: boolean, isNight: boolean): void {
-    const hlIntensity = headlightsOn ? (isNight ? 4.2 : 1.6) : 0.08;
+  public setLightsState(rig: VehicleRig, headlightsOn: boolean, braking: boolean, isNight: boolean, isLowLight = false): void {
+    const hlIntensity = headlightsOn ? (isNight ? 4.2 : isLowLight ? 2.8 : 1.6) : 0.08;
     for (const m of rig.headlightMaterials) m.emissiveIntensity = hlIntensity;
     for (const spot of rig.headlightBeams) spot.visible = headlightsOn && isNight;
-    for (const cone of rig.headlightCones) cone.visible = headlightsOn && isNight;
+    for (const cone of rig.headlightCones) cone.visible = headlightsOn && (isNight || isLowLight);
     const blIntensity = braking ? 7.0 : headlightsOn ? 3.2 : 1.2;
     for (const m of rig.brakeLightMaterials) m.emissiveIntensity = blIntensity;
   }

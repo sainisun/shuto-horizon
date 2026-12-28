@@ -33,8 +33,8 @@ export const CinematicFXShader = {
       vec2 center = vUv - 0.5;
       float dist = length(center);
 
-      // Subtle chromatic aberration at high speed & nitro boost
-      float ca = (uNitro * 0.0055 + max(0.0, uSpeedNorm - 0.55) * 0.003) * dist * 2.0;
+      // Subtle photographic chromatic aberration at extreme speed & nitro
+      float ca = (uNitro * 0.0028 + max(0.0, uSpeedNorm - 0.62) * 0.0014) * dist * 2.0;
       vec2 dir = dist > 0.0001 ? center / dist : vec2(0.0);
 
       float r = texture2D(tDiffuse, vUv + dir * ca).r;
@@ -42,22 +42,22 @@ export const CinematicFXShader = {
       float b = texture2D(tDiffuse, vUv - dir * ca).b;
       vec3 col = vec3(r, g, b);
 
-      // Subtle radial softness/motion feel near screen edges at extreme speed
-      if (uSpeedNorm > 0.58) {
-        float blurAmt = (uSpeedNorm - 0.58) * 0.012 * smoothstep(0.28, 0.72, dist);
+      // Subtle peripheral speed softness near screen edges
+      if (uSpeedNorm > 0.62) {
+        float blurAmt = (uSpeedNorm - 0.62) * 0.008 * smoothstep(0.32, 0.78, dist);
         vec3 blurCol = texture2D(tDiffuse, vUv - center * blurAmt).rgb;
-        col = mix(col, blurCol, 0.35);
+        col = mix(col, blurCol, 0.28);
       }
 
       // Filmic saturation & subtle contrast curve
       float luma = dot(col, vec3(0.299, 0.587, 0.114));
       col = mix(vec3(luma), col, uSaturation);
       col = col * uTint;
-      col = clamp(col * 1.03 - 0.012, 0.0, 1.0);
+      col = clamp(col * 1.02 - 0.008, 0.0, 1.0);
 
-      // Dynamic speed vignette
-      float vigStrength = 0.24 + uSpeedNorm * 0.22 + uNitro * 0.12;
-      float vig = 1.0 - smoothstep(0.42, 0.96, dist) * vigStrength;
+      // Gentle dynamic speed vignette
+      float vigStrength = 0.15 + uSpeedNorm * 0.14 + uNitro * 0.08;
+      float vig = 1.0 - smoothstep(0.46, 0.98, dist) * vigStrength;
       col *= vig;
 
       // Speed camera strobe / flash punch

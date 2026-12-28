@@ -44,6 +44,7 @@ export class HUD {
   private progressText!: HTMLElement;
   private tunnelBadge!: HTMLElement;
   private draftBadge!: HTMLElement;
+  private heatBadge!: HTMLElement;
   private zoneBadge!: HTMLElement;
   private signalPill!: HTMLElement;
   private minimapWrap!: HTMLElement;
@@ -97,6 +98,7 @@ export class HUD {
               <span class="ko-badge" id="hud-ko-badge" style="display:none">KO 15s</span>
               <span class="tunnel-indicator" id="hud-tunnel-badge" style="display:none">TUNNEL</span>
               <span class="draft-indicator" id="hud-draft-badge" style="display:none">DRAFT</span>
+              <span class="ko-badge urgent" id="hud-heat-badge" style="display:none">HEAT ●</span>
             </div>
 
             <div class="hud-bars-line">
@@ -207,6 +209,7 @@ export class HUD {
     this.progressText = this.root.querySelector('#hud-prog-text')!;
     this.tunnelBadge = this.root.querySelector('#hud-tunnel-badge')!;
     this.draftBadge = this.root.querySelector('#hud-draft-badge')!;
+    this.heatBadge = this.root.querySelector('#hud-heat-badge')!;
     this.zoneBadge = this.root.querySelector('#hud-zone-badge')!;
     this.signalPill = this.root.querySelector('#hud-signal-pill')!;
     this.minimapWrap = this.root.querySelector('#city-minimap-wrap')!;
@@ -348,6 +351,13 @@ export class HUD {
     this.tunnelBadge.style.display = t.inTunnel ? 'inline-flex' : 'none';
     this.draftBadge.style.display = t.slipstreaming ? 'inline-flex' : 'none';
     this.draftBadge.textContent = tr(lang, 'slipstream');
+    const heat = t.heatLevel ?? 0;
+    if (heat >= 1) {
+      this.heatBadge.style.display = 'inline-flex';
+      this.heatBadge.textContent = `HEAT ${'●'.repeat(Math.min(3, heat))}`;
+    } else {
+      this.heatBadge.style.display = 'none';
+    }
 
     const hp = Math.max(0, Math.min(100, Math.round(t.healthPct)));
     this.hpFill.style.width = `${hp}%`;

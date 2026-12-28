@@ -23,6 +23,10 @@ export class AudioEngine {
   private windFilter: BiquadFilterNode | null = null;
   private screechGain: GainNode | null = null;
   private screechFilter: BiquadFilterNode | null = null;
+  private turboOsc: OscillatorNode | null = null;
+  private turboGain: GainNode | null = null;
+  private rumbleOsc: OscillatorNode | null = null;
+  private rumbleGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private volume = 0.7;
@@ -30,6 +34,16 @@ export class AudioEngine {
   private profile: CarSpec['audioProfile'] = 'jdm_turbo';
   private initialized = false;
   private lastWhooshTime = 0;
+
+  private createSaturationCurve(amount = 24): Float32Array<ArrayBuffer> {
+    const samples = 256;
+    const curve = new Float32Array(new ArrayBuffer(samples * 4));
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+    }
+    return curve;
+  }
 
   public unlock(): void {
     if (this.initialized) {
@@ -67,6 +81,11 @@ export class AudioEngine {
       // Noise buffer shared by wind, tire screech, sparks, traffic whoosh
       this.noiseBuffer = this.createNoiseBuffer(ctx, 2.0);
 
+      // Warm waveshaper saturation gives exhaust harmonics instead of clean synth buzz
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = this.createSaturationCurve(18);
+      shaper.oversample = '2x';
+
       // Engine harmonic synth bus
       const engFilter = ctx.createBiquadFilter();
       engFilter.type = 'lowpass';
@@ -76,6 +95,7 @@ export class AudioEngine {
       const engGain = ctx.createGain();
       engGain.gain.value = 0.001;
 
+      shaper.connect(engFilter);
       engFilter.connect(engGain);
       engGain.connect(dry);
       engGain.connect(wet);
@@ -92,14 +112,14 @@ export class AudioEngine {
       evOsc.type = 'sine';
 
       const subGain = ctx.createGain();
-      subGain.gain.value = 0.45;
+      subGain.gain.value = 0.48;
       const evGain = ctx.createGain();
-      evGain.gain.value = 0.0;
+      evGain.gain.value = 0.14;
 
-      osc1.connect(engFilter);
-      osc2.connect(engFilter);
+      osc1.connect(shaper);
+      osc2.connect(shaper);
       oscSub.connect(subGain);
-      subGain.connect(engFilter);
+      subGain.connect(shaper);
       evOsc.connect(evGain);
       evGain.connect(engFilter);
 
@@ -111,6 +131,35 @@ export class AudioEngine {
       this.osc2 = osc2;
       this.oscSub = oscSub;
       this.evOsc = evOsc;
+
+      // Turbo spool whistle layer (active on jdm_turbo & track_aero)
+      const turboOsc = ctx.createOscillator();
+      turboOsc.type = 'sine';
+      turboOsc.frequency.value = 2200;
+      const turboGain = ctx.createGain();
+      turboGain.gain.value = 0;
+      turboOsc.connect(turboGain);
+      turboGain.connect(dry);
+      turboGain.connect(wet);
+      turboOsc.start();
+      this.turboOsc = turboOsc;
+      this.turboGain = turboGain;
+
+      // Shoulder rumble-strip low thrum layer
+      const rumbleOsc = ctx.createOscillator();
+      rumbleOsc.type = 'square';
+      rumbleOsc.frequency.value = 42;
+      const rumbleFilt = ctx.createBiquadFilter();
+      rumbleFilt.type = 'lowpass';
+      rumbleFilt.frequency.value = 140;
+      const rumbleGain = ctx.createGain();
+      rumbleGain.gain.value = 0;
+      rumbleOsc.connect(rumbleFilt);
+      rumbleFilt.connect(rumbleGain);
+      rumbleGain.connect(dry);
+      rumbleOsc.start();
+      this.rumbleOsc = rumbleOsc;
+      this.rumbleGain = rumbleGain;
 
       // Wind rush layer
       const windSrc = ctx.createBufferSource();
@@ -194,7 +243,9 @@ export class AudioEngine {
     nitroActive: boolean,
     inTunnel: boolean,
     closestTrafficDist: number,
-    drivingActive: boolean
+    drivingActive: boolean,
+    turboBoost = 0,
+    onRumbleStrip = false
   ): void {
     if (!this.initialized || !this.ctx || !this.engineGain || !this.osc1 || !this.osc2 || !this.oscSub || !this.evOsc || !this.engineFilter) {
       return;
@@ -205,12 +256,14 @@ export class AudioEngine {
       this.engineGain.gain.setTargetAtTime(0.001, now, 0.1);
       this.windGain?.gain.setTargetAtTime(0, now, 0.1);
       this.screechGain?.gain.setTargetAtTime(0, now, 0.1);
+      this.turboGain?.gain.setTargetAtTime(0, now, 0.1);
+      this.rumbleGain?.gain.setTargetAtTime(0, now, 0.1);
       return;
     }
 
     const rpmNorm = Math.max(0.05, Math.min(1.1, rpm / Math.max(1000, maxRpm)));
 
-    // Unique pitch & timbre per car profile
+    // Unique pitch & harmonic ratio per car profile
     if (this.profile === 'ev_hyper') {
       const baseHz = 120 + rpmNorm * 1150;
       this.osc1.type = 'sine';
@@ -221,30 +274,46 @@ export class AudioEngine {
       this.evOsc.frequency.setTargetAtTime(baseHz * 1.5, now, 0.03);
       this.engineFilter.frequency.setTargetAtTime(600 + rpmNorm * 2200, now, 0.04);
       this.engineGain.gain.setTargetAtTime(0.04 + throttle * 0.08 + (nitroActive ? 0.05 : 0), now, 0.05);
+      this.turboGain?.gain.setTargetAtTime(0, now, 0.05);
     } else {
       const baseHz =
         this.profile === 'v12_scream'
-          ? 78 + rpmNorm * 290
+          ? 76 + rpmNorm * 296
           : this.profile === 'track_aero'
-            ? 88 + rpmNorm * 315
-            : 54 + rpmNorm * 205;
+            ? 84 + rpmNorm * 315
+            : 52 + rpmNorm * 210;
       this.osc1.type = 'sawtooth';
       this.osc2.type = this.profile === 'jdm_turbo' ? 'square' : 'sawtooth';
       this.osc1.frequency.setTargetAtTime(baseHz, now, 0.025);
-      this.osc2.frequency.setTargetAtTime(baseHz * (this.profile === 'v12_scream' ? 1.5 : 1.008), now, 0.025);
+      this.osc2.frequency.setTargetAtTime(
+        baseHz * (this.profile === 'v12_scream' ? 1.5 : this.profile === 'track_aero' ? 1.333 : 1.008),
+        now,
+        0.025
+      );
       this.oscSub.frequency.setTargetAtTime(baseHz * 0.5, now, 0.025);
-      this.evOsc.frequency.setTargetAtTime(baseHz * 2.0, now, 0.025);
+      this.evOsc.frequency.setTargetAtTime(baseHz * (this.profile === 'v12_scream' ? 3.0 : 2.0), now, 0.025);
       this.engineFilter.frequency.setTargetAtTime(
-        340 + rpmNorm * 2100 + throttle * 900 + (nitroActive ? 800 : 0),
+        310 + rpmNorm * 2150 + throttle * 980 + turboBoost * 420 + (nitroActive ? 800 : 0),
         now,
         0.04
       );
       this.engineGain.gain.setTargetAtTime(
-        0.08 + throttle * 0.14 + rpmNorm * 0.06 + (nitroActive ? 0.05 : 0),
+        0.075 + throttle * 0.13 + rpmNorm * 0.055 + (nitroActive ? 0.045 : 0),
         now,
         0.04
       );
+
+      // Turbo spool whistle tied to boost pressure
+      const hasTurbo = this.profile === 'jdm_turbo' || this.profile === 'track_aero';
+      const spoolGain = hasTurbo ? turboBoost * 0.028 * (0.35 + rpmNorm * 0.65) : 0;
+      this.turboOsc?.frequency.setTargetAtTime(1900 + turboBoost * 2400 + rpmNorm * 900, now, 0.05);
+      this.turboGain?.gain.setTargetAtTime(spoolGain, now, 0.06);
     }
+
+    // Shoulder rumble-strip haptic thrum
+    const rumbleAmt = onRumbleStrip && speedKmh > 25 ? Math.min(0.11, 0.03 + (speedKmh / 240) * 0.07) : 0;
+    this.rumbleOsc?.frequency.setTargetAtTime(28 + Math.min(54, speedKmh * 0.22), now, 0.04);
+    this.rumbleGain?.gain.setTargetAtTime(rumbleAmt, now, 0.04);
 
     // Tunnel acoustic convolution reverb blend
     this.wetGain?.gain.setTargetAtTime(inTunnel ? 0.58 : 0.02, now, 0.18);
@@ -285,6 +354,50 @@ export class AudioEngine {
     g.connect(this.dryGain);
     src.start(now);
     src.stop(now + 0.19);
+  }
+
+  public playDownshiftBlip(): void {
+    if (!this.ctx || !this.dryGain || this.muted || this.profile === 'ev_hyper') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(135, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.07);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.16);
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.value = 950;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(filt);
+    filt.connect(g);
+    g.connect(this.dryGain);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  public playLiftOffCrackle(): void {
+    if (!this.ctx || !this.noiseBuffer || !this.dryGain || this.muted || this.profile === 'ev_hyper') return;
+    for (let i = 0; i < 3; i++) {
+      const delay = i * 0.065 + Math.random() * 0.03;
+      const now = this.ctx.currentTime + delay;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(420 + Math.random() * 380, now);
+      filt.Q.value = 2.8;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.08 - i * 0.018, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(this.dryGain);
+      src.start(now);
+      src.stop(now + 0.055);
+    }
   }
 
   public playCollision(intensity: number): void {

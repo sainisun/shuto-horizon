@@ -45,13 +45,14 @@ import { GarageScene } from '../garage/GarageScene';
 import { CollisionSystem } from '../physics/CollisionSystem';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
 import { SaveManager } from '../storage/SaveManager';
+import { loadBestGhost, sampleGhostAt, saveBestGhost, type GhostSample } from '../storage/GhostStore';
 import { GarageUI } from '../ui/GarageUI';
 import { HUD } from '../ui/HUD';
 import { PauseMenu } from '../ui/PauseMenu';
 import { TouchControls } from '../ui/TouchControls';
 import { HighwayStreamer } from '../world/HighwayStreamer';
 import { RivalManager } from '../world/RivalManager';
-import { CHUNK_LENGTH } from '../world/SplineRoad';
+import { CHUNK_LENGTH, createEmptyRoadFrame } from '../world/SplineRoad';
 import { TrackPickups } from '../world/TrackPickups';
 import { TrafficManager } from '../world/TrafficManager';
 
@@ -186,6 +187,15 @@ export class GameEngine {
   private fpsFrames = 0;
   private fpsClock = 0;
   private currentFps = 60;
+  private lowFpsSec = 0;
+  private wingAirbrakeAngle = 0;
+  private heatLevel = 0;
+  private heatCooldownSec = 0;
+  private ghostSamples: GhostSample[] = [];
+  private ghostBest: GhostSample[] = [];
+  private ghostSampleClock = 0;
+  private ghostFrame = createEmptyRoadFrame();
+  private ghostMesh: THREE.Mesh;
   private dashUpdateTimer = 0;
 
   private tmpVecA = new THREE.Vector3();
@@ -224,15 +234,21 @@ export class GameEngine {
     // Cinematic Post-Processing Pipeline: Render -> Bloom -> Color Grade / Vignette / Chromatic Aberration!
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(this.driveScene, this.camera);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.55, 0.48, 0.74);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
+      0.36,
+      0.42,
+      0.86
+    );
     this.fxPass = new ShaderPass(CinematicFXShader);
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.fxPass);
 
+    const initShadowSize = QUALITY_PRESETS[this.currentQuality].shadowMapSize;
     this.sunLight = new THREE.DirectionalLight('#fff2dd', 1.8);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(initShadowSize, initShadowSize);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 160;
     const sd = 48;
@@ -246,6 +262,20 @@ export class GameEngine {
     this.driveScene.add(this.hemiLight);
     this.ambientLight = new THREE.AmbientLight('#202a3c', 0.3);
     this.driveScene.add(this.ambientLight);
+
+    // Translucent holographic cyan ghost car silhouette (personal best replay)
+    this.ghostMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.92, 1.05, 4.45),
+      new THREE.MeshBasicMaterial({
+        color: '#22d3ee',
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.ghostMesh.visible = false;
+    this.driveScene.add(this.ghostMesh);
 
     this.textures = new ProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
     this.envLoader = new EnvironmentLoader(this.renderer);
@@ -329,6 +359,11 @@ export class GameEngine {
       onToggleHaptics: () => {
         const next = !this.saveManager.get().hapticsEnabled;
         this.saveManager.update({ hapticsEnabled: next });
+      },
+      onToggleSimMode: () => {
+        const next = !this.saveManager.get().simMode;
+        this.saveManager.update({ simMode: next });
+        this.physics.simMode = next;
       },
       onSensitivity: (v) => {
         this.saveManager.update({ steerSensitivity: v });
@@ -694,6 +729,11 @@ export class GameEngine {
     const wCfg = WEATHER_CONFIGS[this.currentWeather];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, qCfg.dprMax));
     this.renderer.shadowMap.enabled = qCfg.shadows;
+    if (this.sunLight.shadow.mapSize.x !== qCfg.shadowMapSize) {
+      this.sunLight.shadow.mapSize.set(qCfg.shadowMapSize, qCfg.shadowMapSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
     this.bloomPass.enabled = qCfg.bloom;
     this.weatherEffects.setRain(wCfg.isWet, qCfg.rainCount);
     this.weatherEffects.setSnow(wCfg.isSnow, qCfg.id === 'low' ? 320 : 680);
@@ -870,6 +910,13 @@ export class GameEngine {
       const safeLane = Math.max(0, this.streamer.config.lanes - 1);
       const startLat = this.streamer.spline.getLaneOffset(safeLane);
       this.physics.reset(START_S, startLat, pm === 'freeroam' ? 12 : 0);
+      this.physics.simMode = Boolean(this.saveManager.get().simMode);
+      this.heatLevel = 0;
+      this.heatCooldownSec = 0;
+      this.ghostSamples = [];
+      this.ghostSampleClock = 0;
+      this.ghostBest = pm === 'freeroam' ? [] : loadBestGhost(this.currentLevel);
+      this.ghostMesh.visible = false;
       this.physics.updateWorldTransform(this.streamer.spline);
       this.skidMarks.clear();
       this.traffic.seedAround(this.physics.s, this.streamer.spline);
@@ -1010,6 +1057,9 @@ export class GameEngine {
       this.coinsCollected,
       newlyDoneIds
     );
+    if (this.playMode !== 'freeroam' && (newRecord || this.ghostBest.length === 0) && this.ghostSamples.length > 4) {
+      saveBestGhost(this.currentLevel, this.ghostSamples);
+    }
 
     this.pauseMenu.showRaceFinish({
       playMode: this.playMode,
@@ -1204,6 +1254,19 @@ export class GameEngine {
     this.fpsClock += rawDt;
     if (this.fpsClock >= 0.45) {
       this.currentFps = Math.round(this.fpsFrames / this.fpsClock);
+      if (this.mode === 'driving' && this.currentQuality !== 'low') {
+        if (this.currentFps < 40) {
+          this.lowFpsSec += this.fpsClock;
+          if (this.lowFpsSec >= 3.0) {
+            const order: QualityPreset[] = ['low', 'medium', 'high', 'ultra'];
+            const idx = order.indexOf(this.currentQuality);
+            if (idx > 0) this.applyQuality(order[idx - 1]);
+            this.lowFpsSec = 0;
+          }
+        } else {
+          this.lowFpsSec = Math.max(0, this.lowFpsSec - this.fpsClock);
+        }
+      }
       this.fpsFrames = 0;
       this.fpsClock = 0;
     }
@@ -1363,6 +1426,8 @@ export class GameEngine {
     while (this.accumulator >= FIXED_DT && steps < 6) {
       this.physics.step(FIXED_DT, this.input, this.streamer.spline, wCfg.gripMultiplier, locked);
       if (this.physics.shiftPopEvent) this.audio.playShiftPop();
+      if (this.physics.downshiftBlipEvent) this.audio.playDownshiftBlip();
+      if (this.physics.liftOffCrackleEvent) this.audio.playLiftOffCrackle();
 
       if (this.physics.justLandedIntensity > 0) {
         const intensity = this.physics.justLandedIntensity;
@@ -1415,10 +1480,23 @@ export class GameEngine {
             this.nearMissDecayTimer = 6.5;
             this.audio.playNearMissChime(this.nearMissStreak);
             this.buzz(28);
+            if (this.nearMissStreak >= 5 && this.heatLevel < 2) {
+              this.heatLevel = 2;
+              this.heatCooldownSec = 14;
+              this.showAlert('HEAT 2 • INTERCEPTOR', 'red', 1.4);
+            } else if (this.nearMissStreak >= 3 && this.heatLevel < 1) {
+              this.heatLevel = 1;
+              this.heatCooldownSec = 12;
+              this.showAlert('HEAT 1 • PURSUIT', 'red', 1.4);
+            } else if (this.heatLevel > 0) {
+              this.heatCooldownSec = Math.max(this.heatCooldownSec, 10);
+            }
           },
           (rivalName, pos) => {
             this.takedowns++;
             this.hitStopTimer = 0.065;
+            this.heatLevel = 3;
+            this.heatCooldownSec = 16;
             this.physics.nitro = Math.min(1.0, this.physics.nitro + 0.45);
             this.particles.emitSparks(pos, new THREE.Vector3(0, 1, 0), 28);
             this.audio.playTakedown();
@@ -1445,7 +1523,40 @@ export class GameEngine {
     this.whiteFlash = Math.max(0, this.whiteFlash - rawDt * 3.2);
 
     this.streamer.update(this.physics.s, this.physics.worldPos, qCfg.viewChunksAhead, qCfg.viewChunksBehind);
-    this.traffic.update(rawDt, this.physics.s, this.streamer.spline, wCfg.isNight);
+    if (this.heatLevel > 0) {
+      this.heatCooldownSec -= rawDt;
+      if (this.heatCooldownSec <= 0) {
+        this.heatLevel = Math.max(0, this.heatLevel - 1);
+        this.heatCooldownSec = 10;
+      }
+    }
+    this.traffic.update(rawDt, this.physics.s, this.streamer.spline, wCfg.isNight, this.heatLevel, this.physics.lateral);
+
+    // Record & replay holographic PB ghost during race/time-attack/knockout runs
+    if (this.playMode !== 'freeroam' && this.mode === 'driving') {
+      this.ghostSampleClock += rawDt;
+      if (this.ghostSampleClock >= 0.25) {
+        this.ghostSampleClock -= 0.25;
+        if (this.ghostSamples.length < 2400) {
+          this.ghostSamples.push([
+            Math.round(this.physics.s * 10) / 10,
+            Math.round(this.physics.lateral * 100) / 100,
+            Math.round(this.physics.headingOffset * 1000) / 1000,
+          ]);
+        }
+      }
+      const g = sampleGhostAt(this.ghostBest, this.elapsedDriveSec);
+      if (g) {
+        const gf = this.streamer.spline.sampleAt(g[0], this.ghostFrame);
+        this.ghostMesh.position.copy(gf.position).addScaledVector(gf.right, g[1]).addScaledVector(gf.up, 0.56);
+        this.ghostMesh.rotation.set(0, gf.yaw + g[2], 0);
+        this.ghostMesh.visible = true;
+      } else {
+        this.ghostMesh.visible = false;
+      }
+    } else {
+      this.ghostMesh.visible = false;
+    }
 
     if (this.playMode === 'race' || this.playMode === 'knockout') {
       this.rivals.update(rawDt, this.physics.s, this.raceFinishS, this.elapsedDriveSec, this.streamer.spline, this.traffic.pool, this.mode === 'driving');
@@ -1480,7 +1591,19 @@ export class GameEngine {
     this.cameraRig.update(rawDt, this.camera, this.physics, this.vehicleRig);
 
     const closestTrafficDist = this.traffic.getClosestPassingDistance(this.physics);
-    this.audio.update(this.physics.getSpeedKmh(), this.physics.rpm, this.physics.spec.maxRpm, this.physics.throttle, this.physics.drifting, this.physics.nitroActive, inTunnel, closestTrafficDist, true);
+    this.audio.update(
+      this.physics.getSpeedKmh(),
+      this.physics.rpm,
+      this.physics.spec.maxRpm,
+      this.physics.throttle,
+      this.physics.drifting,
+      this.physics.nitroActive,
+      inTunnel,
+      closestTrafficDist,
+      true,
+      this.physics.turboBoost,
+      this.physics.onRumbleStrip
+    );
 
     const hwCfg = HIGHWAYS[this.currentHighwayId];
     const lvCfg = getLevelConfig(this.currentLevel);
@@ -1553,6 +1676,7 @@ export class GameEngine {
       credits: this.saveManager.get().credits,
       weatherLabel: wCfg.label,
       musicEnabled: this.saveManager.get().musicEnabled,
+      heatLevel: this.heatLevel,
       language: lang,
     };
     this.hud.update(snap);
@@ -1584,7 +1708,23 @@ export class GameEngine {
     for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
     for (const m of rig.brakeDiscMaterials) m.emissiveIntensity = p.brakeTemp * 1.65;
 
-    this.vehicleLoader.setLightsState(rig, this.headlightsOn, p.brake > 0.1 || this.input.handbrake, isNight || p.currentFrame.inTunnel);
+    const wCfg = WEATHER_CONFIGS[this.currentWeather];
+    const isLowLight = wCfg.sunElevation <= 18;
+    const isBraking = p.brake > 0.1 || this.input.handbrake;
+    this.vehicleLoader.setLightsState(rig, this.headlightsOn, isBraking, isNight || p.currentFrame.inTunnel, isLowLight);
+
+    // Active aero rear-wing airbrake tilt on heavy braking above 65 km/h
+    const targetWingPitch = isBraking && p.getSpeedKmh() > 65 ? 0.34 : p.nitroActive ? -0.06 : 0;
+    this.wingAirbrakeAngle = THREE.MathUtils.lerp(this.wingAirbrakeAngle, targetWingPitch, Math.min(1, dt * 10));
+    if (rig.wingGroup && rig.damage.rear < 0.25) {
+      rig.wingGroup.rotation.x = this.wingAirbrakeAngle;
+    }
+
+    // Subtle futuristic underglow pulse when nitro fires
+    if (rig.underglowMesh && rig.underglowMesh.visible) {
+      const mat = rig.underglowMesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = p.nitroActive ? 0.85 + Math.sin(this.totalTimeSec * 24) * 0.12 : 0.62;
+    }
 
     for (const flame of rig.nitroFlames) {
       flame.visible = p.nitroActive;
@@ -1886,7 +2026,7 @@ export class GameEngine {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
       this.composer.setSize(w, h);
-      this.bloomPass.setSize(w, h);
+      this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
       this.weatherEffects.resizeSpeedCanvas();
     });
 

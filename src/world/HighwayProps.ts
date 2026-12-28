@@ -147,6 +147,8 @@ export class BiomeAssetPalette {
   public finishBannerMat: THREE.MeshBasicMaterial;
   public speedCamMat: THREE.MeshStandardMaterial;
   public antennaLightMat: THREE.MeshBasicMaterial;
+  public neonCyanMat: THREE.MeshBasicMaterial;
+  public neonMagentaMat: THREE.MeshBasicMaterial;
 
   public poleGeo: THREE.CylinderGeometry;
   public armGeo: THREE.BoxGeometry;
@@ -299,6 +301,8 @@ export class BiomeAssetPalette {
     });
     this.jumpRampSideMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.72, roughness: 0.4 });
     this.finishBannerMat = new THREE.MeshBasicMaterial({ map: finishTex, side: THREE.DoubleSide });
+    this.neonCyanMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.9 });
+    this.neonMagentaMat = new THREE.MeshBasicMaterial({ color: '#f472b6', transparent: true, opacity: 0.88 });
 
     this.poleGeo = new THREE.CylinderGeometry(0.11, 0.15, 7.6, 8);
     this.armGeo = new THREE.BoxGeometry(2.6, 0.14, 0.18);
@@ -478,6 +482,33 @@ export function populateChunkProps(
     }
     placeAtFrame(toll, mid, 0, 0);
     group.add(toll);
+  }
+
+  // 4b) Futuristic neon cyber-arches (high-speed parallax & glowing Shuto vibe!)
+  const archStep = config.biome === 'city' ? 6 : 10;
+  if (!inTunnel && chunkIndex > 1 && chunkIndex % archStep === 0 && !(config.id === 'shuto' && chunkIndex % 16 === 0)) {
+    const arch = new THREE.Group();
+    const glowMat = (chunkIndex / archStep) % 2 === 0 ? palette.neonCyanMat : palette.neonMagentaMat;
+    const span = halfWidth * 2 + 2.0;
+    const archH = 7.4;
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+      leg.scale.set(0.36, archH, 0.56);
+      leg.position.set(side * (halfWidth + 0.9), archH * 0.5, 0);
+      const legGlow = new THREE.Mesh(palette.boxGeo, glowMat);
+      legGlow.scale.set(0.10, archH - 0.5, 0.14);
+      legGlow.position.set(side * (halfWidth + 0.68), archH * 0.5, 0.24);
+      arch.add(leg, legGlow);
+    }
+    const bar = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+    bar.scale.set(span + 0.4, 0.44, 0.62);
+    bar.position.set(0, archH, 0);
+    const barGlow = new THREE.Mesh(palette.boxGeo, glowMat);
+    barGlow.scale.set(span, 0.12, 0.16);
+    barGlow.position.set(0, archH - 0.24, 0.26);
+    arch.add(bar, barGlow);
+    placeAtFrame(arch, mid, 0, 0);
+    group.add(arch);
   }
 
   // 5) Biome-specific realistic scenery

@@ -3,7 +3,7 @@ import type { CarSpec, InputState, TorquePoint } from '../types';
 import { createEmptyRoadFrame, type RoadFrame, type SplineRoad } from '../world/SplineRoad';
 
 const AIR_DENSITY = 1.225; // kg/m^3
-const GRAVITY = 15.8; // Slightly punchy real-feel gravity so big jumps arc dramatically and land crisply
+const GRAVITY = 11.4; // Realistic weightier jump arc close to Earth gravity (9.81) with crisp landing feel
 
 export interface CollisionEvent {
   type: 'guardrail' | 'traffic' | 'rival' | 'landing';
@@ -71,6 +71,15 @@ export class VehiclePhysics {
   public wheelSpinAngle = 0;
   public visualSteerAngle = 0;
   public brakeTemp = 0;
+
+  // Sim feel state: turbo spool, longitudinal G, shoulder rumble, lift-off & downshift events
+  public simMode = false;
+  public turboBoost = 0; // 0..1 progressive spool lag
+  public longAccel = 0; // m/s^2 for camera G-force surge & weight transfer
+  public onRumbleStrip = false;
+  public downshiftBlipEvent = false;
+  public liftOffCrackleEvent = false;
+  private prevThrottle = 0;
 
   // Telemetry helpers
   public drifting = false;
@@ -151,6 +160,12 @@ export class VehiclePhysics {
     this.drifting = false;
     this.slipAngle = 0;
     this.brakeTemp = 0;
+    this.turboBoost = 0;
+    this.longAccel = 0;
+    this.onRumbleStrip = false;
+    this.downshiftBlipEvent = false;
+    this.liftOffCrackleEvent = false;
+    this.prevThrottle = 0;
   }
 
   private lookupTorque(curve: TorquePoint[], rpm: number): number {
@@ -170,6 +185,8 @@ export class VehiclePhysics {
     this.prevS = this.s;
     this.prevLateral = this.lateral;
     this.shiftPopEvent = false;
+    this.downshiftBlipEvent = false;
+    this.liftOffCrackleEvent = false;
     this.justLandedIntensity = 0;
     this.justLandedDistanceM = 0;
     this.rampLaunchCooldown = Math.max(0, this.rampLaunchCooldown - dt);
@@ -189,6 +206,12 @@ export class VehiclePhysics {
 
     this.throttle = effThrottle;
     this.brake = effBrake;
+
+    // Detect sharp throttle lift-off at high RPM for realistic exhaust burble/crackle
+    if (!spec.isElectric && this.prevThrottle > 0.65 && effThrottle < 0.12 && this.rpm > spec.redlineRpm * 0.56) {
+      this.liftOffCrackleEvent = true;
+    }
+    this.prevThrottle = effThrottle;
 
     // 1) Nitro boost (boosted by upgrade level!)
     this.boostPadTimer = Math.max(0, this.boostPadTimer - dt);
@@ -223,6 +246,7 @@ export class VehiclePhysics {
       if (input.shiftDownPressed && this.gear > 1 && this.shiftCooldown <= 0) {
         this.gear--;
         this.shiftCooldown = 0.12;
+        if (!spec.isElectric) this.downshiftBlipEvent = true;
       }
     }
 
@@ -245,12 +269,25 @@ export class VehiclePhysics {
       } else if (this.rpm < downshiftRpm && this.gear > 1) {
         this.gear--;
         this.shiftCooldown = 0.14;
+        if (!spec.isElectric && speedKmh > 35) this.downshiftBlipEvent = true;
       }
     }
 
-    // 3) Longitudinal Physics (upgrades + slipstream + boost pad + reverse gear!)
-    const tractionScale = this.airborne ? 0.0 : THREE.MathUtils.clamp(gripMultiplier * this.gripUpgradeMult, 0.65, 1.25);
-    const engineTorque = this.lookupTorque(spec.torqueCurve, this.rpm) * 1.55 * this.engineMult;
+    // Turbo spool lag curve (EVs respond instantaneously)
+    const rpmFrac = THREE.MathUtils.clamp((this.rpm - spec.idleRpm) / Math.max(1, spec.redlineRpm - spec.idleRpm), 0, 1);
+    const targetBoost = spec.isElectric ? 0 : Math.max(effThrottle, this.nitroActive ? 1 : 0) * THREE.MathUtils.clamp((rpmFrac - 0.18) / 0.52, 0, 1);
+    const spoolRate = targetBoost > this.turboBoost ? 3.8 : 6.2;
+    this.turboBoost = THREE.MathUtils.lerp(this.turboBoost, targetBoost, Math.min(1, dt * spoolRate));
+
+    // Surface rumble-strip / shoulder grip detection
+    const rumbleThreshold = Math.max(2, spline.halfRoadWidth - spec.dimensions.width * 0.5 - 1.15);
+    this.onRumbleStrip = !this.airborne && Math.abs(this.lateral) > rumbleThreshold;
+    const surfaceGrip = this.onRumbleStrip ? 0.82 : 1.0;
+
+    // 3) Longitudinal Physics (upgrades + turbo spool + slipstream + boost pad + reverse gear!)
+    const tractionScale = this.airborne ? 0.0 : THREE.MathUtils.clamp(gripMultiplier * surfaceGrip * this.gripUpgradeMult, 0.62, 1.25);
+    const spoolBonus = spec.isElectric ? 1.0 : (0.90 + this.turboBoost * 0.16);
+    const engineTorque = this.lookupTorque(spec.torqueCurve, this.rpm) * 1.55 * this.engineMult * spoolBonus;
     const driveThrottle = this.nitroActive ? Math.max(effThrottle, 1.0) : effThrottle;
     const shiftDip = this.shiftCooldown > 0.08 && !spec.isElectric ? 0.65 : 1.0;
 
@@ -277,28 +314,30 @@ export class VehiclePhysics {
       // Smooth reverse up to -48 km/h!
       const revAccel = effThrottle > 0.1 ? 22 : effBrake > 0.1 ? -14 : 6;
       this.speedForward = THREE.MathUtils.clamp(this.speedForward + revAccel * dt, -13.5, 0);
+      this.longAccel = -4;
     } else {
       let brakeForce = effBrake * spec.brakeForceN * 1.25 * tractionScale;
       if (effHandbrake && !this.airborne) brakeForce += spec.brakeForceN * 0.45 * tractionScale;
       const coastDrag = !this.airborne && driveThrottle < 0.05 && speedMs > 0.5 ? spec.massKg * 0.65 : 0;
       let netLongForce = driveWheelForce * softCap + nitroForce - aeroDrag - rollingRes - coastDrag;
       if (effBrake > 0.05) netLongForce -= brakeForce;
-      const longAccel = netLongForce / spec.massKg;
-      this.speedForward = Math.max(0, this.speedForward + longAccel * dt);
+      const rawAccel = netLongForce / spec.massKg;
+      this.longAccel = THREE.MathUtils.lerp(this.longAccel, rawAccel, Math.min(1, dt * 10));
+      this.speedForward = Math.max(0, this.speedForward + rawAccel * dt);
       if (this.speedForward < 0.08 && driveThrottle < 0.05 && !wantsReverse) {
         this.speedForward = 0;
       }
     }
 
-    const longAccel = this.gear === -1 ? -4 : (driveWheelForce * softCap + nitroForce - aeroDrag) / spec.massKg;
+    const longAccel = this.longAccel;
 
     // Brake disc thermal glow
     const brakingIntensity = effBrake * THREE.MathUtils.clamp(speedKmh / 120, 0, 1);
     this.brakeTemp = THREE.MathUtils.clamp(this.brakeTemp + (brakingIntensity * 2.0 - 0.35) * dt, 0, 1);
 
-    // 4) Steering Physics (sensitivity-scaled, reduced mid-air!)
+    // 4) Steering Physics (weight transfer + slip-angle grip curve + wider drift angle!)
     const steerInput = THREE.MathUtils.clamp(effSteer * this.steerSensitivity, -1, 1);
-    const targetVisualSteer = -steerInput * THREE.MathUtils.degToRad(26);
+    const targetVisualSteer = -steerInput * THREE.MathUtils.degToRad(28);
     this.visualSteerAngle = THREE.MathUtils.lerp(this.visualSteerAngle, targetVisualSteer, Math.min(1, dt * 14));
 
     const speedFactor = THREE.MathUtils.clamp(Math.abs(this.speedForward) * 3.6 / 35, 0.22, 1.0);
@@ -306,18 +345,33 @@ export class VehiclePhysics {
       this.speedLateral = THREE.MathUtils.lerp(this.speedLateral, steerInput * 1.8, Math.min(1, dt * 0.6));
       this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, -steerInput * 0.08, Math.min(1, dt * 0.8));
     } else {
-      const handbrakeBoost = effHandbrake ? 1.38 : 1.0;
-      const gripResponse = THREE.MathUtils.clamp(gripMultiplier * this.gripUpgradeMult, 0.72, 1.18);
-      const desiredLateralVel = steerInput * (14.2 + Math.min(9.0, speedKmh / 34)) * speedFactor * handbrakeBoost * (0.9 + 0.1 * gripResponse) * (this.gear === -1 ? -0.65 : 1.0);
-      const latLerpRate = effHandbrake ? 4.8 : (11.0 * gripResponse);
+      // Longitudinal weight transfer: braking shifts grip forward (sharper turn-in, looser tail)
+      const weightShift = THREE.MathUtils.clamp(-longAccel / 18, -0.22, 0.28);
+      const downforceGrip = 1.0 + Math.min(0.18, downforce / (spec.massKg * 14));
+      const slipPeak = 0.24;
+      const absSlip = Math.abs(this.slipAngle);
+      // Brush-style grip falloff once tires slide past peak slip angle
+      const slipFalloff = absSlip <= slipPeak ? 1.0 : Math.max(0.58, 1.0 - (absSlip - slipPeak) * 0.65);
+
+      const handbrakeBoost = effHandbrake ? (this.simMode ? 1.62 : 1.48) : 1.0;
+      const simGripTrim = this.simMode ? 0.90 : 1.0;
+      const brakeSlideLoss = this.simMode && effBrake > 0.55 && Math.abs(steerInput) > 0.2 ? 0.84 : 1.0;
+      const gripResponse = THREE.MathUtils.clamp(gripMultiplier * surfaceGrip * this.gripUpgradeMult * downforceGrip * slipFalloff * simGripTrim * brakeSlideLoss, 0.52, 1.24);
+      const turnInMult = 1.0 + weightShift * (this.simMode ? 0.72 : 0.55);
+      const desiredLateralVel = steerInput * (14.2 + Math.min(9.5, speedKmh / 32)) * speedFactor * handbrakeBoost * turnInMult * (0.86 + 0.14 * gripResponse) * (this.gear === -1 ? -0.65 : 1.0);
+      const latLerpRate = effHandbrake ? (this.simMode ? 3.2 : 3.8) : ((this.simMode ? 8.2 : 9.8) * gripResponse);
       this.speedLateral = THREE.MathUtils.lerp(this.speedLateral, desiredLateralVel, Math.min(1, dt * latLerpRate));
-      const targetHeading = THREE.MathUtils.clamp(-steerInput * (effHandbrake ? 0.38 : 0.17) * speedFactor, -0.48, 0.48);
-      this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, targetHeading, Math.min(1, dt * 9.5 * gripResponse));
+
+      const simTailMult = this.simMode ? 1.28 : 1.0;
+      const tailLoose = (effHandbrake ? 0.58 : (weightShift > 0.08 ? 0.30 : 0.20) + (this.drifting ? 0.22 : 0)) * simTailMult;
+      const targetHeading = THREE.MathUtils.clamp(-steerInput * tailLoose * speedFactor, -0.96, 0.96);
+      const headingRate = effHandbrake ? 5.8 : 7.6 * gripResponse;
+      this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, targetHeading, Math.min(1, dt * headingRate));
       this.angularVel = (targetHeading - this.headingOffset) * 8;
     }
 
     this.slipAngle = Math.atan2(this.speedLateral, Math.max(6, Math.abs(this.speedForward)));
-    this.drifting = !this.airborne && speedKmh > 52 && (effHandbrake || (gripMultiplier < 0.88 && Math.abs(steerInput) > 0.55 && speedKmh > 130) || (Math.abs(steerInput) > 0.85 && speedKmh > 175));
+    this.drifting = !this.airborne && speedKmh > 52 && (effHandbrake || Math.abs(this.slipAngle) > 0.21 || (gripMultiplier < 0.88 && Math.abs(steerInput) > 0.55 && speedKmh > 130) || (Math.abs(steerInput) > 0.85 && speedKmh > 175));
 
     // 5) Advance spline arc-length `s` and road-relative `lateral`
     const ds = this.speedForward * dt;
