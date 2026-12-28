@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
             WebSettings ws = this.bridge.getWebView().getSettings();
             ws.setDomStorageEnabled(true);
             ws.setMediaPlaybackRequiresUserGesture(false);
+            ws.setCacheMode(WebSettings.LOAD_DEFAULT);
             this.bridge.getWebView().setLayerType(View.LAYER_TYPE_HARDWARE, null);
         }
     }

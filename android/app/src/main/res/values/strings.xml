@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Shuto Horizon</string>
     <string name="title_activity_main">Shuto Horizon</string>
-    <string name="package_name">io.github.sainisun.shutohorizon</string>
-    <string name="custom_url_scheme">io.github.sainisun.shutohorizon</string>
+    <string name="package_name">io.github.sainisun.shutohorizon.game</string>
+    <string name="custom_url_scheme">io.github.sainisun.shutohorizon.game</string>
 </resources>
