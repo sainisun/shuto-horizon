@@ -8,7 +8,7 @@
 2. Save it here, e.g. `public/models/veyra_w16.glb`.
 3. Update `src/config/cars.json` for that car:
    ```json
-   "glbPath": "/models/veyra_w16.glb"
+   "glbPath": "./models/veyra_w16.glb"
    ```
 4. Match (or update in `cars.json` `"nodes"`) the expected mesh/material names:
    - Material: `BodyPaint`
