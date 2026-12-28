@@ -58,6 +58,7 @@ export class HUD {
   private speedEl!: HTMLElement;
   private gearEl!: HTMLElement;
   private rpmArc!: SVGPathElement;
+  private rpmNeedle!: SVGGElement;
   private nitroFill!: HTMLElement;
   private fpsEl!: HTMLElement;
 
@@ -172,17 +173,22 @@ export class HUD {
             <span><kbd>P</kbd> Pause</span>
           </div>
 
-          <div class="hud-cluster arc-cluster">
+          <div class="hud-cluster tach-cluster">
             <div class="fps-pill" id="hud-fps">60 FPS</div>
-            <svg class="rpm-arc-svg" viewBox="0 0 180 96" aria-hidden="true">
-              <path d="M 16 86 A 74 74 0 0 1 164 86" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="10" stroke-linecap="round" />
-              <path id="hud-rpm-arc" d="M 16 86 A 74 74 0 0 1 164 86" fill="none" stroke="#22d3ee" stroke-width="10" stroke-linecap="round" stroke-dasharray="232" stroke-dashoffset="200" />
-            </svg>
-            <div class="arc-readout">
-              <div class="speed-digits" id="hud-speed">0</div>
-              <div class="arc-meta">
-                <span class="gear-badge" id="hud-gear">1</span>
-                <span class="speed-unit">KM/H</span>
+            <div class="tach-dial">
+              <svg class="tach-svg" viewBox="0 0 180 180" aria-hidden="true">
+                <circle cx="90" cy="90" r="82" fill="rgba(7,11,18,0.72)" stroke="rgba(255,255,255,0.22)" stroke-width="2" />
+                <path d="M 33 145 A 78 78 0 1 1 147 145" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="8" stroke-linecap="round" />
+                <path d="M 152 43 A 78 78 0 0 1 147 145" fill="none" stroke="rgba(239,68,68,0.55)" stroke-width="8" stroke-linecap="round" />
+                <path id="hud-rpm-arc" d="M 33 145 A 78 78 0 1 1 147 145" fill="none" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" stroke-dasharray="368" stroke-dashoffset="320" />
+                <g id="hud-rpm-needle" transform="rotate(-135 90 90)">
+                  <line x1="90" y1="90" x2="90" y2="20" stroke="#ef4444" stroke-width="3.2" stroke-linecap="round" />
+                </g>
+              </svg>
+              <div class="tach-readout">
+                <div class="speed-digits" id="hud-speed">0</div>
+                <div class="speed-unit">KM/H</div>
+                <span class="gear-circle" id="hud-gear">G1</span>
               </div>
             </div>
             <div class="nitro-row">
@@ -224,6 +230,7 @@ export class HUD {
     this.speedEl = this.root.querySelector('#hud-speed')!;
     this.gearEl = this.root.querySelector('#hud-gear')!;
     this.rpmArc = this.root.querySelector('#hud-rpm-arc')!;
+    this.rpmNeedle = this.root.querySelector('#hud-rpm-needle')!;
     this.nitroFill = this.root.querySelector('#hud-nitro-fill')!;
     this.fpsEl = this.root.querySelector('#hud-fps')!;
 
@@ -373,11 +380,13 @@ export class HUD {
     this.speedEl.textContent = Math.round(t.speedKmh).toString();
     this.gearEl.textContent = t.gear === -1 ? 'R' : t.gear <= 0 ? 'N' : `G${t.gear}`;
 
-    // Animated SVG Arc RPM Gauge
+    // Animated Circular Motorsport Tachometer Arc + Sweeping Needle
     const rpmFrac = Math.max(0.03, Math.min(1, t.rpm / Math.max(1000, t.maxRpm)));
-    const arcLen = 232;
+    const arcLen = 368;
     this.rpmArc.setAttribute('stroke-dashoffset', String(Math.round(arcLen * (1 - rpmFrac))));
     this.rpmArc.setAttribute('stroke', t.rpm >= t.redlineRpm * 0.95 ? '#ef4444' : t.rpm >= t.redlineRpm * 0.72 ? '#f59e0b' : '#22d3ee');
+    const needleDeg = -135 + rpmFrac * 270;
+    this.rpmNeedle.setAttribute('transform', `rotate(${needleDeg.toFixed(1)} 90 90)`);
 
     this.nitroFill.style.width = `${Math.round(t.nitro * 100)}%`;
     this.fpsEl.textContent = `${t.fps} FPS`;

@@ -3,13 +3,14 @@ import type { HighwayConfig } from '../types';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
 import type { SplineRoad } from '../world/SplineRoad';
 
-export type TrafficKind = 'truck' | 'suv' | 'sedan' | 'bus' | 'police' | 'ambulance' | 'bike';
+export type TrafficKind = 'truck' | 'tanker' | 'suv' | 'sedan' | 'bus' | 'police' | 'ambulance' | 'bike';
 
 export interface TrafficVehicle {
   id: number;
   kind: TrafficKind;
   group: THREE.Group;
   brakeMat: THREE.MeshStandardMaterial;
+  tailPoolMat: THREE.MeshBasicMaterial;
   leftSignalMat: THREE.MeshBasicMaterial;
   rightSignalMat: THREE.MeshBasicMaterial;
   sirenRedMat?: THREE.MeshBasicMaterial;
@@ -31,35 +32,61 @@ export interface TrafficVehicle {
 }
 
 const KIND_SPECS: Record<TrafficKind, { l: number; w: number; h: number; speedMin: number; speedMax: number; colors: string[] }> = {
-  sedan: { l: 4.7, w: 1.88, h: 1.44, speedMin: 82 / 3.6, speedMax: 118 / 3.6, colors: ['#eef2f6', '#1e242e', '#b82528', '#1a569e', '#34495e', '#d6d9df', '#2c6b4f'] },
-  suv: { l: 4.95, w: 2.0, h: 1.86, speedMin: 78 / 3.6, speedMax: 108 / 3.6, colors: ['#f2f4f7', '#262b33', '#495a4b', '#8d96a2', '#324861'] },
-  truck: { l: 7.4, w: 2.28, h: 3.05, speedMin: 66 / 3.6, speedMax: 90 / 3.6, colors: ['#f0f2f5', '#2a5a96', '#d9532b', '#e5a428'] },
-  bus: { l: 10.6, w: 2.52, h: 3.22, speedMin: 66 / 3.6, speedMax: 88 / 3.6, colors: ['#edf1f5', '#1d5e96', '#cc4a28'] },
-  police: { l: 4.85, w: 1.92, h: 1.52, speedMin: 95 / 3.6, speedMax: 132 / 3.6, colors: ['#111827'] },
-  ambulance: { l: 5.8, w: 2.15, h: 2.45, speedMin: 88 / 3.6, speedMax: 120 / 3.6, colors: ['#f8fafc'] },
-  bike: { l: 2.15, w: 0.85, h: 1.35, speedMin: 110 / 3.6, speedMax: 148 / 3.6, colors: ['#ef4444', '#22c55e', '#3b82f6', '#f59e0b'] },
+  sedan: { l: 5.2, w: 2.12, h: 1.62, speedMin: 86 / 3.6, speedMax: 124 / 3.6, colors: ['#eef2f6', '#1e242e', '#c82333', '#1a569e', '#34495e', '#d6d9df', '#2c6b4f', '#eab308'] },
+  suv: { l: 5.55, w: 2.28, h: 2.12, speedMin: 82 / 3.6, speedMax: 114 / 3.6, colors: ['#f2f4f7', '#262b33', '#525f58', '#8d96a2', '#324861'] },
+  truck: { l: 8.6, w: 2.62, h: 3.55, speedMin: 70 / 3.6, speedMax: 94 / 3.6, colors: ['#f0f2f5', '#2a5a96', '#d9532b', '#e5a428'] },
+  tanker: { l: 9.8, w: 2.62, h: 3.58, speedMin: 68 / 3.6, speedMax: 90 / 3.6, colors: ['#d9532b', '#b91c1c', '#f59e0b', '#1e3a8a'] },
+  bus: { l: 11.4, w: 2.72, h: 3.55, speedMin: 68 / 3.6, speedMax: 92 / 3.6, colors: ['#edf1f5', '#1d5e96', '#cc4a28'] },
+  police: { l: 5.25, w: 2.12, h: 1.66, speedMin: 96 / 3.6, speedMax: 136 / 3.6, colors: ['#111827'] },
+  ambulance: { l: 6.3, w: 2.38, h: 2.72, speedMin: 92 / 3.6, speedMax: 124 / 3.6, colors: ['#f8fafc'] },
+  bike: { l: 2.35, w: 0.96, h: 1.52, speedMin: 115 / 3.6, speedMax: 152 / 3.6, colors: ['#ef4444', '#22c55e', '#3b82f6', '#f59e0b'] },
 };
 
+function buildTailReflectionTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g1 = ctx.createRadialGradient(34, 52, 2, 34, 56, 38);
+  g1.addColorStop(0, 'rgba(255,38,48,0.88)');
+  g1.addColorStop(0.45, 'rgba(255,20,30,0.34)');
+  g1.addColorStop(1, 'rgba(255,0,0,0)');
+  ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, 128, 128);
+  const g2 = ctx.createRadialGradient(94, 52, 2, 94, 56, 38);
+  g2.addColorStop(0, 'rgba(255,38,48,0.88)');
+  g2.addColorStop(0.45, 'rgba(255,20,30,0.34)');
+  g2.addColorStop(1, 'rgba(255,0,0,0)');
+  ctx.fillStyle = g2;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
- * Realistic Japanese highway AI traffic with spaced-out high-speed weaving gaps!
- * Always leaves wide clear passages so supercars can fly smoothly at 300-440 km/h.
+ * Realistic highway simulator AI traffic with full-sized presence, fuel tankers, SUVs,
+ * box trucks, buses, police, wet tail-light reflection pools, and clean overtaking lanes.
  */
 export class TrafficManager {
   public readonly root = new THREE.Group();
   public readonly pool: TrafficVehicle[] = [];
-  private maxPoolSize = 34;
+  private maxPoolSize = 36;
   private activeTargetCount = 14;
   private config: HighwayConfig;
   private blinkPhase = 0;
 
-  private glassMat = new THREE.MeshStandardMaterial({ color: '#0d1522', roughness: 0.06, metalness: 0.78 });
-  private darkTrimMat = new THREE.MeshStandardMaterial({ color: '#16191f', roughness: 0.65, metalness: 0.35 });
+  private glassMat = new THREE.MeshStandardMaterial({ color: '#0d1522', roughness: 0.05, metalness: 0.82 });
+  private darkTrimMat = new THREE.MeshStandardMaterial({ color: '#16191f', roughness: 0.62, metalness: 0.42 });
+  private chromeMat = new THREE.MeshStandardMaterial({ color: '#d8dee9', roughness: 0.14, metalness: 0.94 });
   private tireMat = new THREE.MeshStandardMaterial({ color: '#141518', roughness: 0.85 });
   private rimMat = new THREE.MeshStandardMaterial({ color: '#cbd3df', roughness: 0.22, metalness: 0.92 });
   private plateMat = new THREE.MeshBasicMaterial({ color: '#eef2f5' });
   private headlightMat = new THREE.MeshStandardMaterial({ color: '#f4fbff', emissive: '#e6f5ff', emissiveIntensity: 3.8 });
-  private wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.28, 16);
-  private rimGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.30, 14);
+  private tailPoolTex = buildTailReflectionTexture();
+  private tailPoolGeo = new THREE.PlaneGeometry(3.4, 5.4);
+  private wheelGeo = new THREE.CylinderGeometry(0.40, 0.40, 0.31, 16);
+  private rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.33, 14);
   private tmpPos = new THREE.Vector3();
   private tmpBasis = new THREE.Matrix4();
   private tmpForward = new THREE.Vector3();
@@ -81,8 +108,9 @@ export class TrafficManager {
     this.config = config;
     this.wheelGeo.rotateZ(Math.PI / 2);
     this.rimGeo.rotateZ(Math.PI / 2);
+    this.tailPoolGeo.rotateX(-Math.PI / 2);
 
-    const kinds: TrafficKind[] = ['sedan', 'police', 'suv', 'bike', 'truck', 'ambulance', 'sedan', 'bike', 'bus'];
+    const kinds: TrafficKind[] = ['suv', 'sedan', 'tanker', 'sedan', 'truck', 'suv', 'police', 'bike', 'bus', 'ambulance'];
     for (let i = 0; i < this.maxPoolSize; i++) {
       const kind = kinds[i % kinds.length];
       const v = this.createVehicle(i, kind);
@@ -116,7 +144,6 @@ export class TrafficManager {
   }
 
   private getOncomingLaneCount(): number {
-    // Keep oncoming light so the player always has wide open passing lanes!
     return this.config.lanes >= 5 ? 2 : 1;
   }
 
@@ -126,9 +153,9 @@ export class TrafficManager {
       if (!other.active || other.id === ignoreId) continue;
       const ds = Math.abs(other.s - candidateS);
       const dl = Math.abs(other.lateral - candLat);
-      // Generous longitudinal & diagonal gaps so players always have wide open high-speed passing lines!
-      if (dl < 2.4 && ds < 125) return false;
-      if (dl >= 2.4 && ds < 42) return false;
+      // Realistic expressway spacing: visible nearby pack with safe overtaking gaps!
+      if (dl < 2.5 && ds < 52) return false;
+      if (dl >= 2.5 && ds < 22) return false;
     }
     return true;
   }
@@ -144,7 +171,7 @@ export class TrafficManager {
     for (let attempt = 0; attempt < 10; attempt++) {
       if (this.isSpotClear(chosenS, chosenLane, spline, v.id)) break;
       chosenLane = (chosenLane + 1) % this.config.lanes;
-      chosenS += 48;
+      chosenS += 28;
     }
 
     v.s = chosenS;
@@ -154,7 +181,7 @@ export class TrafficManager {
     v.targetSpeedMs = isOncoming ? -(baseSpeed * 0.85) : baseSpeed;
     v.speedMs = v.targetSpeedMs;
     v.signalDir = 0;
-    v.laneChangeTimer = 8 + Math.random() * 10;
+    v.laneChangeTimer = 7 + Math.random() * 9;
     v.nearMissedByPlayer = false;
     v.active = true;
     v.group.visible = true;
@@ -168,9 +195,9 @@ export class TrafficManager {
         v.group.visible = false;
         continue;
       }
-      // Spread cars generously far apart starting 95m ahead for open fast racing!
+      // Populate near & mid-range immediately (32m onward) so the highway looks alive right from launch!
       const lane = spawned % this.config.lanes;
-      const distAhead = 95 + spawned * 78 + Math.random() * 32;
+      const distAhead = 34 + spawned * 34 + Math.random() * 16;
       this.placeVehicle(v, playerS, distAhead, lane, spline);
       spawned++;
     }
@@ -250,6 +277,31 @@ export class TrafficManager {
       const chassis = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.72, 0.24, spec.l * 0.94), this.darkTrimMat);
       chassis.position.set(0, 0.48, 0);
       group.add(cab, windshield, grille, cargoBox, stripe, rearBar, chassis);
+    } else if (kind === 'tanker') {
+      // Gleaming metallic Fuel Tanker Truck (matches mountain/coastal highway realism!)
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.92, 1.92, 2.05), bodyMat);
+      cab.position.set(0, 1.32, -spec.l * 0.37);
+      cab.castShadow = true;
+      const windshield = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.85, 0.72, 0.12), this.glassMat);
+      windshield.position.set(0, 1.68, -spec.l * 0.37 - 1.0);
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.12, spec.l * 0.68, 18), this.chromeMat);
+      tank.rotation.x = Math.PI / 2;
+      tank.position.set(0, 2.05, spec.l * 0.13);
+      tank.castShadow = true;
+      const rearCap = new THREE.Mesh(new THREE.SphereGeometry(1.12, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), this.chromeMat);
+      rearCap.rotation.x = Math.PI / 2;
+      rearCap.scale.set(1, 0.35, 1);
+      rearCap.position.set(0, 2.05, spec.l * 0.47);
+      for (const rz of [-1.2, 0.8, 2.8]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.14, 0.06, 6, 18), bodyMat);
+        ring.position.set(0, 2.05, rz);
+        group.add(ring);
+      }
+      const hazardBar = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.92, 0.24, 0.16), new THREE.MeshBasicMaterial({ color: '#facc15' }));
+      hazardBar.position.set(0, 0.62, spec.l * 0.49);
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.74, 0.28, spec.l * 0.94), this.darkTrimMat);
+      chassis.position.set(0, 0.52, 0);
+      group.add(cab, windshield, tank, rearCap, hazardBar, chassis);
     }
     let sirenRedMat: THREE.MeshBasicMaterial | undefined;
     let sirenBlueMat: THREE.MeshBasicMaterial | undefined;
@@ -298,7 +350,7 @@ export class TrafficManager {
       const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), cargoMat);
       helmet.position.set(0, 1.62, -0.05);
       group.add(frame, fairing, rider, helmet);
-    } else {
+    } else if (kind === 'bus') {
       // Realistic Express Highway Coach Bus
       const hull = new THREE.Mesh(new THREE.BoxGeometry(spec.w, 2.68, spec.l), bodyMat);
       hull.position.set(0, 1.72, 0);
@@ -311,36 +363,48 @@ export class TrafficManager {
     }
 
     // Wheels (1 center pair for bike, dual side pairs for 4-wheel vehicles!)
-    const wheelOffsets = kind === 'truck' || kind === 'bus' ? [-spec.l * 0.34, spec.l * 0.26] : [-spec.l * 0.31, spec.l * 0.31];
+    const wheelOffsets = kind === 'truck' || kind === 'tanker' || kind === 'bus' ? [-spec.l * 0.34, spec.l * 0.26] : [-spec.l * 0.31, spec.l * 0.31];
     const wheelXs = kind === 'bike' ? [0] : [-spec.w * 0.48, spec.w * 0.48];
     for (const wx of wheelXs) {
       for (const wz of wheelOffsets) {
         const w = new THREE.Mesh(this.wheelGeo, this.tireMat);
-        w.position.set(wx, 0.35, wz);
+        w.position.set(wx, 0.40, wz);
         const r = new THREE.Mesh(this.rimGeo, this.rimMat);
         r.position.copy(w.position);
         group.add(w, r);
       }
     }
 
-    // Headlights, Taillights, License plates & Turn signals
+    // Headlights, Taillights, Wet-Asphalt Tail Reflection Pool, Plates & Turn signals
     if (kind !== 'bike') {
-      const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.16), this.plateMat);
-      rearPlate.position.set(0, 0.58, spec.l * 0.5 + 0.035);
+      const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.19), this.plateMat);
+      rearPlate.position.set(0, 0.62, spec.l * 0.5 + 0.04);
       group.add(rearPlate);
     }
+
+    const tailPoolMat = new THREE.MeshBasicMaterial({
+      map: this.tailPoolTex,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const tailPool = new THREE.Mesh(this.tailPoolGeo, tailPoolMat);
+    tailPool.scale.set(kind === 'bike' ? 0.35 : spec.w / 2.1, 1, kind === 'bike' ? 0.5 : 1.0);
+    tailPool.position.set(0, 0.055, spec.l * 0.5 + 1.8);
+    group.add(tailPool);
 
     const lightXs = kind === 'bike' ? [0] : [-1, 1];
     for (const side of lightXs) {
       const lx = kind === 'bike' ? 0 : side * (spec.w * 0.35);
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(kind === 'bike' ? 0.22 : 0.40, 0.16, 0.10), this.headlightMat);
-      hl.position.set(lx, 0.68, -spec.l * 0.5 - 0.03);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(kind === 'bike' ? 0.22 : 0.44, 0.15, 0.10), brakeMat);
-      tl.position.set(lx, 0.72, spec.l * 0.5 + 0.03);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(kind === 'bike' ? 0.24 : 0.48, 0.19, 0.10), this.headlightMat);
+      hl.position.set(lx, 0.72, -spec.l * 0.5 - 0.03);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(kind === 'bike' ? 0.24 : 0.54, 0.18, 0.10), brakeMat);
+      tl.position.set(lx, 0.76, spec.l * 0.5 + 0.03);
       group.add(hl, tl);
       if (kind !== 'bike') {
-        const sig = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.11), side < 0 ? leftSignalMat : rightSignalMat);
-        sig.position.set(side * (spec.w * 0.46), 0.72, spec.l * 0.5 + 0.035);
+        const sig = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.14, 0.11), side < 0 ? leftSignalMat : rightSignalMat);
+        sig.position.set(side * (spec.w * 0.46), 0.76, spec.l * 0.5 + 0.035);
         group.add(sig);
       }
     }
@@ -350,6 +414,7 @@ export class TrafficManager {
       kind,
       group,
       brakeMat,
+      tailPoolMat,
       leftSignalMat,
       rightSignalMat,
       sirenRedMat,
@@ -374,7 +439,7 @@ export class TrafficManager {
   public update(dt: number, playerS: number, spline: SplineRoad, isNight: boolean, heatLevel = 0, playerLat = 0): void {
     this.blinkPhase += dt * (heatLevel > 0 ? 6.4 : 4.2);
     const blinkOn = Math.sin(this.blinkPhase * Math.PI) > 0;
-    this.headlightMat.emissiveIntensity = isNight ? 4.2 : 1.5;
+    this.headlightMat.emissiveIntensity = isNight ? 4.4 : 1.7;
 
     let activeCount = 0;
     for (const v of this.pool) if (v.active) activeCount++;
@@ -405,15 +470,15 @@ export class TrafficManager {
     for (const v of this.pool) {
       if (!v.active && activeCount < this.activeTargetCount) {
         const lane = Math.floor(Math.random() * this.config.lanes);
-        this.placeVehicle(v, playerS, 190 + Math.random() * 240, lane, spline);
+        this.placeVehicle(v, playerS, 140 + Math.random() * 145, lane, spline);
         activeCount++;
       }
       if (!v.active) continue;
 
       const isChaser = chaser !== null && v.id === chaser.id;
-      if (!isChaser && (v.s < playerS - 45 || v.s > playerS + 490)) {
+      if (!isChaser && (v.s < playerS - 36 || v.s > playerS + 315)) {
         const lane = Math.floor(Math.random() * this.config.lanes);
-        this.placeVehicle(v, playerS, 220 + Math.random() * 240, lane, spline);
+        this.placeVehicle(v, playerS, 155 + Math.random() * 145, lane, spline);
       }
 
       if (isChaser) {
@@ -438,7 +503,7 @@ export class TrafficManager {
         for (const other of this.pool) {
           if (!other.active || other.id === v.id || other.isOncoming !== v.isOncoming) continue;
           const ds = v.isOncoming ? v.s - other.s : other.s - v.s;
-          if (ds > 0 && ds < 40 && Math.abs(other.lateral - v.lateral) < 2.2) {
+          if (ds > 0 && ds < 34 && Math.abs(other.lateral - v.lateral) < 2.3) {
             desiredSpeed = Math.abs(other.speedMs) * 0.9 * (v.isOncoming ? -1 : 1);
             v.braking = true;
           }
@@ -471,7 +536,8 @@ export class TrafficManager {
         }
       }
 
-      v.brakeMat.emissiveIntensity = v.braking ? 5.2 : isNight ? 2.4 : 0.9;
+      v.brakeMat.emissiveIntensity = v.braking ? 5.6 : isNight ? 2.8 : 1.1;
+      v.tailPoolMat.opacity = v.braking ? (isNight ? 0.78 : 0.46) : (isNight ? 0.52 : 0.16);
       v.leftSignalMat.color.set(v.signalDir === -1 && blinkOn ? '#ffaa00' : '#3a2200');
       v.rightSignalMat.color.set(v.signalDir === 1 && blinkOn ? '#ffaa00' : '#3a2200');
       if (v.sirenRedMat && v.sirenBlueMat) {
@@ -526,8 +592,11 @@ export class TrafficManager {
   public dispose(): void {
     this.wheelGeo.dispose();
     this.rimGeo.dispose();
+    this.tailPoolGeo.dispose();
+    this.tailPoolTex.dispose();
     this.glassMat.dispose();
     this.darkTrimMat.dispose();
+    this.chromeMat.dispose();
     this.tireMat.dispose();
     this.rimMat.dispose();
     this.plateMat.dispose();

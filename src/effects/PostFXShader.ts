@@ -42,11 +42,16 @@ export const CinematicFXShader = {
       float b = texture2D(tDiffuse, vUv - dir * ca).b;
       vec3 col = vec3(r, g, b);
 
-      // Subtle peripheral speed softness near screen edges
-      if (uSpeedNorm > 0.62) {
-        float blurAmt = (uSpeedNorm - 0.62) * 0.008 * smoothstep(0.32, 0.78, dist);
-        vec3 blurCol = texture2D(tDiffuse, vUv - center * blurAmt).rgb;
-        col = mix(col, blurCol, 0.28);
+      // Dramatic multi-tap radial speed motion blur (sharp center, streaking asphalt & guardrails!)
+      if (uSpeedNorm > 0.24 || uNitro > 0.05) {
+        float edgeMask = smoothstep(0.18, 0.78, dist + max(0.0, 0.36 - vUv.y) * 0.45);
+        float strength = (max(0.0, uSpeedNorm - 0.24) * 0.036 + uNitro * 0.022) * edgeMask;
+        vec3 acc = col * 0.36;
+        acc += texture2D(tDiffuse, vUv - center * strength * 0.35).rgb * 0.22;
+        acc += texture2D(tDiffuse, vUv - center * strength * 0.72).rgb * 0.17;
+        acc += texture2D(tDiffuse, vUv - center * strength * 1.12).rgb * 0.14;
+        acc += texture2D(tDiffuse, vUv - center * strength * 1.55).rgb * 0.11;
+        col = acc;
       }
 
       // Filmic saturation & subtle contrast curve

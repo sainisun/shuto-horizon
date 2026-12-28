@@ -62,9 +62,9 @@ const START_S = 24;
 
 const TRAFFIC_BASE_COUNTS: Record<TrafficDensity, number> = {
   empty: 0,
-  light: 4,
-  medium: 8,
-  heavy: 13,
+  light: 8,
+  medium: 14,
+  heavy: 20,
 };
 const TRAFFIC_LABELS: Record<TrafficDensity, string> = {
   empty: 'OFF',

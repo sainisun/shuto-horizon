@@ -27,6 +27,10 @@ export class HighwayStreamer {
   private guardrailMat: THREE.MeshStandardMaterial;
   private waterMesh: THREE.Mesh | null = null;
   private finishArch: THREE.Group | null = null;
+  private helicopter: THREE.Group | null = null;
+  private heliMainRotor: THREE.Mesh | null = null;
+  private heliTailRotor: THREE.Mesh | null = null;
+  private heliTime = 0;
   private textures: ProceduralTextures;
   private propDensity: number;
   private currentIsWet = false;
@@ -53,8 +57,8 @@ export class HighwayStreamer {
       emissive: '#ffffff',
       emissiveMap: roadTex.emissiveMap,
       emissiveIntensity: 0.9,
-      roughness: isWet ? 0.42 : 0.88,
-      metalness: isWet ? 0.25 : 0.04,
+      roughness: isWet ? 0.16 : 0.72,
+      metalness: isWet ? 0.56 : 0.10,
       side: THREE.DoubleSide,
     });
 
@@ -73,8 +77,8 @@ export class HighwayStreamer {
       map: railTex.map,
       normalMap: railTex.normalMap,
       roughnessMap: railTex.roughnessMap,
-      roughness: 0.36,
-      metalness: 0.78,
+      roughness: 0.30,
+      metalness: 0.84,
       side: THREE.DoubleSide,
     });
 
@@ -83,12 +87,35 @@ export class HighwayStreamer {
       waterGeo.rotateX(-Math.PI / 2);
       const waterMat = new THREE.MeshStandardMaterial({
         color: config.biome === 'mountain_green' ? '#1c657d' : '#0e2842',
-        roughness: 0.14,
-        metalness: 0.82,
+        roughness: 0.12,
+        metalness: 0.88,
       });
       this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
       this.waterMesh.position.y = config.biome === 'mountain_green' ? -18 : -4;
       this.root.add(this.waterMesh);
+    }
+
+    // Ambient flying helicopter for scenic coastal/mountain/desert realism!
+    if (config.biome !== 'city') {
+      const h = new THREE.Group();
+      const bodyMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.32 });
+      const fus = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.35, 3.8), bodyMat);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 8), this.palette.darkSteelMat);
+      nose.scale.set(0.95, 0.82, 1.35);
+      nose.position.set(0, -0.05, -2.0);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.42, 4.4), bodyMat);
+      tail.position.set(0, 0.2, 3.8);
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.25, 0.7), bodyMat);
+      fin.position.set(0, 0.65, 5.8);
+      const rotorMat = new THREE.MeshBasicMaterial({ color: '#0f172a', transparent: true, opacity: 0.7 });
+      this.heliMainRotor = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 0.28), rotorMat);
+      this.heliMainRotor.position.set(0, 1.05, -0.2);
+      this.heliTailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.4, 0.2), rotorMat);
+      this.heliTailRotor.position.set(0.22, 0.65, 5.9);
+      h.add(fus, nose, tail, fin, this.heliMainRotor, this.heliTailRotor);
+      h.scale.setScalar(1.35);
+      this.helicopter = h;
+      this.root.add(h);
     }
   }
 
@@ -149,7 +176,7 @@ export class HighwayStreamer {
 
   public setWetness(isWet: boolean, isNight: boolean, windowGlow: number): void {
     this.palette.setWindowGlow(windowGlow, isNight);
-    this.roadMat.emissiveIntensity = isNight ? 1.15 : 0.12;
+    this.roadMat.emissiveIntensity = isNight ? 1.25 : 0.14;
 
     if (this.currentIsWet === isWet) return;
     this.currentIsWet = isWet;
@@ -158,8 +185,8 @@ export class HighwayStreamer {
     this.roadMat.normalMap = roadTex.normalMap;
     this.roadMat.roughnessMap = roadTex.roughnessMap;
     this.roadMat.emissiveMap = roadTex.emissiveMap ?? null;
-    this.roadMat.roughness = isWet ? 0.36 : 0.88;
-    this.roadMat.metalness = isWet ? 0.28 : 0.04;
+    this.roadMat.roughness = isWet ? 0.16 : 0.72;
+    this.roadMat.metalness = isWet ? 0.56 : 0.10;
     this.roadMat.needsUpdate = true;
   }
 
@@ -189,6 +216,21 @@ export class HighwayStreamer {
       this.waterMesh.position.x = playerPos.x;
       this.waterMesh.position.z = playerPos.z - 220;
     }
+
+    this.heliTime += 0.016;
+    if (this.helicopter && this.heliMainRotor && this.heliTailRotor) {
+      const sway = Math.sin(this.heliTime * 0.28) * 34;
+      this.helicopter.position.set(
+        playerPos.x + sway + 16,
+        playerPos.y + 38 + Math.sin(this.heliTime * 0.7) * 3.5,
+        playerPos.z - 145
+      );
+      this.helicopter.rotation.z = -Math.cos(this.heliTime * 0.28) * 0.16;
+      this.heliMainRotor.rotation.y += 0.55;
+      this.heliTailRotor.rotation.x += 0.85;
+    }
+
+    this.palette.spinTurbines(0.025);
   }
 
   private buildChunk(chunkIndex: number): ChunkEntry {

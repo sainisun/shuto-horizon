@@ -28,7 +28,7 @@ export class CameraRig {
   private desiredLook = new THREE.Vector3();
   private tmpOffset = new THREE.Vector3();
   private tmpLookOffset = new THREE.Vector3();
-  private baseFov = 62;
+  private baseFov = 50;
   private gSurge = 0; // smoothed longitudinal G pullback/dive
   private driftSwing = 0; // lateral swing revealing rear quarter on slides
   private camRoll = 0; // subtle horizon bank into corners
@@ -62,31 +62,32 @@ export class CameraRig {
     const activeMode: CameraMode = this.forceLookBack ? 'look_back' : this.mode;
 
     if (activeMode === 'look_back') {
-      this.tmpOffset.set(0, 2.35, -5.8);
-      this.tmpLookOffset.set(0, 1.0, 24);
+      this.tmpOffset.set(0, 1.85, -5.2);
+      this.tmpLookOffset.set(0, 1.0, 26);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'chase_near') {
+      // Low, dramatic simulator chase framing + G-force surge & drift swing!
       this.tmpOffset.set(
         this.driftSwing,
-        2.15 + speedNorm * 0.22 - Math.min(0.14, this.gSurge * 0.08),
-        6.15 + this.gSurge * 0.65 + (physics.nitroActive ? 0.55 : 0) + speedNorm * 0.48
+        1.62 + speedNorm * 0.14 - Math.min(0.10, this.gSurge * 0.06),
+        4.95 + this.gSurge * 0.55 + (physics.nitroActive ? 0.55 : 0) + speedNorm * 0.35
       );
-      this.tmpLookOffset.set(-this.driftSwing * 0.6 + physics.visualSteerAngle * -3.5, 1.02, -16);
+      this.tmpLookOffset.set(-this.driftSwing * 0.6 + physics.visualSteerAngle * -3.5, 1.02, -24);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'chase_far') {
       this.tmpOffset.set(
         this.driftSwing * 1.2,
-        3.25 + speedNorm * 0.35,
-        9.1 + this.gSurge * 0.8 + (physics.nitroActive ? 0.75 : 0) + speedNorm * 0.7
+        2.48 + speedNorm * 0.25,
+        7.35 + this.gSurge * 0.7 + (physics.nitroActive ? 0.75 : 0) + speedNorm * 0.45
       );
-      this.tmpLookOffset.set(-this.driftSwing * 0.5 + physics.visualSteerAngle * -4.2, 1.08, -20);
+      this.tmpLookOffset.set(-this.driftSwing * 0.5 + physics.visualSteerAngle * -4.2, 1.08, -26);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'bumper') {
-      this.tmpOffset.set(0, 0.90, -1.65 + this.gSurge * 0.08);
-      this.tmpLookOffset.set(physics.visualSteerAngle * -4.5, 0.76, -28);
+      this.tmpOffset.set(0, 0.84, -1.65 + this.gSurge * 0.08);
+      this.tmpLookOffset.set(physics.visualSteerAngle * -4.5, 0.76, -32);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else {
@@ -94,7 +95,7 @@ export class CameraRig {
       rig.cockpitAnchor.getWorldPosition(this.desiredPos);
       this.tmpOffset.set(-physics.bodyRoll * 0.9, -Math.abs(physics.bodyPitch) * 0.25, this.gSurge * 0.06);
       this.desiredPos.add(this.tmpOffset.applyQuaternion(q));
-      this.tmpLookOffset.set(-0.34 + physics.visualSteerAngle * -5.2, rig.cockpitAnchor.position.y - 0.04, -26);
+      this.tmpLookOffset.set(-0.28 + physics.visualSteerAngle * -5.2, rig.cockpitAnchor.position.y - 0.06, -30);
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     }
   }
@@ -115,19 +116,19 @@ export class CameraRig {
       this.currentPos.copy(this.desiredPos);
       this.currentLook.copy(this.desiredLook);
     } else {
-      const followRate = 1 - Math.exp(-9.2 * dt);
-      const lookRate = 1 - Math.exp(-13.0 * dt);
+      const followRate = 1 - Math.exp(-11.5 * dt);
+      const lookRate = 1 - Math.exp(-15.0 * dt);
       this.currentPos.lerp(this.desiredPos, followRate);
       this.currentLook.lerp(this.desiredLook, lookRate);
     }
 
-    // Dynamic speed + nitro FOV
+    // Dynamic speed + nitro FOV (tighter simulator range avoids tiny-car fisheye!)
     const speedKmh = physics.getSpeedKmh();
     const targetFov =
       this.baseFov +
-      THREE.MathUtils.clamp(speedKmh / 350, 0, 1) * (isFixed ? 14 : 11) +
+      THREE.MathUtils.clamp(speedKmh / 360, 0, 1) * (isFixed ? 12 : 10.5) +
       (physics.nitroActive ? 6.5 : 0);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 5.5));
+    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
     camera.updateProjectionMatrix();
 
     // Smooth impact shake + harmonic high-speed / rumble-strip vibration

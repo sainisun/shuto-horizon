@@ -145,10 +145,13 @@ export class BiomeAssetPalette {
   public jumpRampMat: THREE.MeshStandardMaterial;
   public jumpRampSideMat: THREE.MeshStandardMaterial;
   public finishBannerMat: THREE.MeshBasicMaterial;
+  public chevronMat: THREE.MeshBasicMaterial;
+  public whiteSteelMat: THREE.MeshStandardMaterial;
   public speedCamMat: THREE.MeshStandardMaterial;
   public antennaLightMat: THREE.MeshBasicMaterial;
   public neonCyanMat: THREE.MeshBasicMaterial;
   public neonMagentaMat: THREE.MeshBasicMaterial;
+  public turbineRotors: THREE.Group[] = [];
 
   public poleGeo: THREE.CylinderGeometry;
   public armGeo: THREE.BoxGeometry;
@@ -303,6 +306,16 @@ export class BiomeAssetPalette {
     this.finishBannerMat = new THREE.MeshBasicMaterial({ map: finishTex, side: THREE.DoubleSide });
     this.neonCyanMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.9 });
     this.neonMagentaMat = new THREE.MeshBasicMaterial({ color: '#f472b6', transparent: true, opacity: 0.88 });
+    const chevC = document.createElement('canvas');
+    chevC.width = 128; chevC.height = 128;
+    const chCtx = chevC.getContext('2d')!;
+    chCtx.fillStyle = '#facc15'; chCtx.fillRect(0, 0, 128, 128);
+    chCtx.fillStyle = '#111827';
+    chCtx.beginPath(); chCtx.moveTo(22, 16); chCtx.lineTo(66, 16); chCtx.lineTo(106, 64); chCtx.lineTo(66, 112); chCtx.lineTo(22, 112); chCtx.lineTo(62, 64); chCtx.closePath(); chCtx.fill();
+    const chevTex = new THREE.CanvasTexture(chevC); chevTex.colorSpace = THREE.SRGBColorSpace;
+    this.localTextures.push(chevTex);
+    this.chevronMat = new THREE.MeshBasicMaterial({ map: chevTex, side: THREE.DoubleSide });
+    this.whiteSteelMat = new THREE.MeshStandardMaterial({ color: '#e5ebf2', metalness: 0.35, roughness: 0.38 });
 
     this.poleGeo = new THREE.CylinderGeometry(0.11, 0.15, 7.6, 8);
     this.armGeo = new THREE.BoxGeometry(2.6, 0.14, 0.18);
@@ -323,6 +336,17 @@ export class BiomeAssetPalette {
     this.cableGeo = new THREE.CylinderGeometry(0.08, 0.08, 1, 6);
   }
 
+  public spinTurbines(delta: number): void {
+    for (let i = this.turbineRotors.length - 1; i >= 0; i--) {
+      const r = this.turbineRotors[i];
+      if (!r.parent) {
+        this.turbineRotors.splice(i, 1);
+        continue;
+      }
+      r.rotation.z -= delta;
+    }
+  }
+
   public getSignMaterial(config: HighwayConfig, index: number): THREE.MeshBasicMaterial {
     const tex = this.textures.getHighwaySignTexture(config, index);
     return new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.05, 1.05, 1.05) });
@@ -341,6 +365,7 @@ export class BiomeAssetPalette {
   }
 
   public dispose(): void {
+    this.turbineRotors = [];
     this.localTextures.forEach((t) => t.dispose());
     const mats = [
       this.concreteMat, this.darkSteelMat, this.lampGlowMat, this.lampPoolMat, this.tunnelLightMat,
@@ -349,7 +374,8 @@ export class BiomeAssetPalette {
       this.snowCapMat, this.mountainVertexMat, this.greenGroundMat, this.snowGroundMat,
       this.desertGroundMat, this.palmLeafMat, this.sakuraLeafMat, this.trunkMat,
       this.pillarMat, this.tollRoofMat, this.signBackMat, this.speedCamMat,
-      this.speedBreakerMat, this.jumpRampMat, this.jumpRampSideMat, this.finishBannerMat, ...this.billboardMats,
+      this.speedBreakerMat, this.jumpRampMat, this.jumpRampSideMat, this.finishBannerMat,
+      this.chevronMat, this.whiteSteelMat, ...this.billboardMats,
     ];
     mats.forEach((m) => m.dispose());
     [
@@ -418,33 +444,72 @@ export function populateChunkProps(
     }
   }
 
-  // 3) Overhead green highway gantry signs (every 4 chunks)
+  // 3) Overhead green highway gantry signs — realistic open steel lattice truss bridge!
   if (!inTunnel && chunkIndex > 1 && chunkIndex % 4 === 0) {
     const gantry = new THREE.Group();
-    const span = halfWidth * 2 + 2.4;
+    const span = halfWidth * 2 + 2.6;
     for (const side of [-1, 1]) {
       const post = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
-      post.scale.set(0.42, 8.8, 0.42);
-      post.position.set(side * (halfWidth + 0.9), 4.4, 0);
+      post.scale.set(0.46, 9.4, 0.46);
+      post.position.set(side * (halfWidth + 0.95), 4.7, 0);
       gantry.add(post);
     }
-    const truss = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
-    truss.scale.set(span, 0.52, 0.52);
-    truss.position.set(0, 8.2, 0);
-    gantry.add(truss);
+    // Top + bottom steel truss chords + vertical lattice braces
+    for (const ty of [7.55, 9.15]) {
+      for (const tz of [-0.36, 0.36]) {
+        const chord = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+        chord.scale.set(span, 0.18, 0.18);
+        chord.position.set(0, ty, tz);
+        gantry.add(chord);
+      }
+    }
+    const braces = 8;
+    for (let bi = 0; bi <= braces; bi++) {
+      const bx = -span * 0.48 + (bi / braces) * span * 0.96;
+      const strut = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+      strut.scale.set(0.12, 1.62, 0.12);
+      strut.position.set(bx, 8.35, -0.36);
+      gantry.add(strut);
+      if (bi < braces) {
+        const diag = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+        diag.scale.set(0.10, 2.35, 0.10);
+        diag.position.set(bx + (span * 0.96) / (braces * 2), 8.35, -0.36);
+        diag.rotation.z = bi % 2 === 0 ? 0.68 : -0.68;
+        gantry.add(diag);
+      }
+    }
 
-    const signW = Math.min(11.5, halfWidth * 1.45);
-    const signH = signW * 0.25;
+    const signW = Math.min(12.4, halfWidth * 1.48);
+    const signH = signW * 0.3125;
     const signGeo = new THREE.BoxGeometry(signW, signH, 0.22);
     const signMat = palette.getSignMaterial(config, Math.abs(chunkIndex));
     const signMesh = new THREE.Mesh(signGeo, [
       palette.signBackMat, palette.signBackMat, palette.signBackMat,
       palette.signBackMat, signMat, palette.signBackMat,
     ]);
-    signMesh.position.set(0, 7.9, 0.38);
+    signMesh.position.set(0, 8.35, 0.48);
     gantry.add(signMesh);
     placeAtFrame(gantry, mid, 0, 0);
     group.add(gantry);
+  }
+
+  // 3a) Yellow-Black Curve Chevron Signs on curved highway bends (matches real mountain expressways!)
+  if (!inTunnel && Math.abs(mid.curvature) > 0.0018) {
+    const outerSide = mid.curvature > 0 ? -1 : 1;
+    for (let ci = 0; ci < frames.length; ci += 4) {
+      const f = frames[ci];
+      const signG = new THREE.Group();
+      const post = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+      post.scale.set(0.10, 1.8, 0.10);
+      post.position.y = 0.9;
+      const board = new THREE.Mesh(palette.boxGeo, palette.chevronMat);
+      board.scale.set(0.95, 0.95, 0.08);
+      board.position.y = 1.9;
+      if (outerSide > 0) board.rotation.y = Math.PI;
+      signG.add(post, board);
+      placeAtFrame(signG, f, outerSide * (halfWidth + 1.05), 0);
+      group.add(signG);
+    }
   }
 
   // 3b) Highway Speed Camera Trap Gantry (every 15 chunks — flashes when you speed past!)
@@ -631,6 +696,32 @@ export function populateChunkProps(
       tower.rotation.y = mid.yaw;
       group.add(tower);
     }
+
+    // Tall Coastal Palm Trees along road shoulder
+    if (!onBridge && propDensity > 0.25) {
+      for (let pi = 0; pi < 5; pi++) {
+        const r = hash(chunkIndex * 9.1 + pi * 4.7);
+        const side = pi % 2 === 0 ? -1 : 1;
+        const f = frames[Math.min(frames.length - 1, Math.floor((pi / 5) * frames.length))];
+        const palm = new THREE.Group();
+        const trunk = new THREE.Mesh(palette.palmTrunkGeo, palette.trunkMat);
+        trunk.position.y = 4.6;
+        trunk.rotation.z = side * -0.14;
+        palm.add(trunk);
+        for (let fi = 0; fi < 6; fi++) {
+          const ang = (fi / 6) * Math.PI * 2 + r;
+          const frond = new THREE.Mesh(palette.boxGeo, palette.palmLeafMat);
+          frond.scale.set(0.65, 0.08, 4.2);
+          frond.position.set(side * 0.65 + Math.sin(ang) * 1.85, 8.95, Math.cos(ang) * 1.85);
+          frond.rotation.y = ang;
+          frond.rotation.x = 0.44;
+          palm.add(frond);
+        }
+        palm.position.copy(f.position).addScaledVector(f.right, side * (halfWidth + 4.8 + r * 5));
+        palm.position.y -= 1.0;
+        group.add(palm);
+      }
+    }
   } else if (config.biome === 'mountain_green') {
     const treeCount = Math.max(6, Math.round(14 * propDensity));
     for (let ti = 0; ti < treeCount; ti++) {
@@ -677,6 +768,34 @@ export function populateChunkProps(
       mtn.position.y += scaleY * 26 - 24;
       mtn.rotation.y = r * Math.PI * 2;
       group.add(mtn);
+    }
+
+    // Spinning Wind Turbines on green valley hills (matches NH 48 reference!)
+    if (chunkIndex % 3 === 0 && propDensity > 0.25) {
+      const side = chunkIndex % 6 === 0 ? 1 : -1;
+      const turb = new THREE.Group();
+      const tower = new THREE.Mesh(palette.poleGeo, palette.whiteSteelMat);
+      tower.scale.set(5.2, 4.8, 5.2);
+      tower.position.y = 18;
+      const hub = new THREE.Mesh(palette.boxGeo, palette.whiteSteelMat);
+      hub.scale.set(1.6, 1.8, 3.6);
+      hub.position.y = 36;
+      const rotor = new THREE.Group();
+      rotor.position.set(0, 36, 1.8);
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.Mesh(palette.boxGeo, palette.whiteSteelMat);
+        blade.scale.set(0.65, 13.5, 0.22);
+        const ang = (b / 3) * Math.PI * 2;
+        blade.position.set(Math.sin(ang) * 6.5, Math.cos(ang) * 6.5, 0);
+        blade.rotation.z = -ang;
+        rotor.add(blade);
+      }
+      turb.add(tower, hub, rotor);
+      turb.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 46));
+      turb.position.y += 2;
+      turb.rotation.y = mid.yaw;
+      group.add(turb);
+      palette.turbineRotors.push(rotor);
     }
   } else if (config.biome === 'snow_alpine') {
     const treeCount = Math.max(6, Math.round(13 * propDensity));

@@ -481,50 +481,93 @@ export class ProceduralTextures {
     if (existing) return existing;
 
     const w = 1024;
-    const h = 256;
+    const h = 320;
     const [canvas, ctx] = createCanvas(w, h);
 
-    // Iconic Japanese Expressway Green
-    ctx.fillStyle = '#0e5b3a';
+    // Classic Expressway Forest Green with crisp white border
+    ctx.fillStyle = '#0f5433';
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#f2f5f3';
+    ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 10;
-    ctx.strokeRect(12, 12, w - 24, h - 24);
+    ctx.strokeRect(14, 14, w - 28, h - 28);
 
-    // Route badge
-    ctx.fillStyle = hw.id === 'shuto' ? '#0b4a90' : hw.id === 'wangan' ? '#0f7a8f' : hw.id === 'hakone' ? '#1f7245' : '#b84f18';
-    ctx.fillRect(42, 46, 152, 164);
-    ctx.strokeStyle = '#f2f5f3';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(42, 46, 152, 164);
+    // Authentic Yellow NH Highway Shield (matching reference images!)
+    const shieldCode =
+      hw.id === 'shuto' ? 'C1' :
+      hw.id === 'wangan' ? 'NH\n66' :
+      hw.id === 'desert_hot' ? 'NH\n48' :
+      hw.id === 'green_valley' ? 'NH\n48' : hw.signPrefix;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 64px Inter, sans-serif';
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(56, 66);
+    ctx.lineTo(188, 66);
+    ctx.lineTo(188, 198);
+    ctx.lineTo(122, 246);
+    ctx.lineTo(56, 198);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    ctx.fillStyle = '#111827';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(hw.signPrefix, 118, 128);
+    const parts = shieldCode.split('\n');
+    if (parts.length === 2) {
+      ctx.font = 'bold 46px Inter, sans-serif';
+      ctx.fillText(parts[0], 122, 118);
+      ctx.font = 'bold 62px Inter, sans-serif';
+      ctx.fillText(parts[1], 122, 174);
+    } else {
+      ctx.font = 'bold 68px Inter, sans-serif';
+      ctx.fillText(shieldCode, 122, 146);
+    }
 
-    const destA = hw.signDestinations[destIndex % hw.signDestinations.length];
-    const destB = hw.signDestinations[(destIndex + 1) % hw.signDestinations.length];
+    // 3-row Destination + km distance table
+    const rows =
+      hw.id === 'wangan'
+        ? [
+            ['Mumbai', '142 km'],
+            ['Pune', '208 km'],
+            ['Goa', '512 km'],
+          ]
+        : hw.id === 'desert_hot' || hw.id === 'green_valley'
+          ? [
+              ['Delhi', '178 km'],
+              ['Jaipur', '312 km'],
+              ['Agra', '364 km'],
+            ]
+          : [
+              [hw.signDestinations[destIndex % hw.signDestinations.length], '12 km'],
+              [hw.signDestinations[(destIndex + 1) % hw.signDestinations.length], '28 km'],
+              [hw.signDestinations[(destIndex + 2) % hw.signDestinations.length], '45 km'],
+            ];
 
-    ctx.textAlign = 'left';
-    ctx.font = 'bold 58px Inter, sans-serif';
-    ctx.fillText(destA, 234, 102);
+    ctx.fillStyle = '#ffffff';
+    rows.forEach(([city, km], idx) => {
+      const ry = 88 + idx * 72;
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 48px Inter, sans-serif';
+      ctx.fillText(city, 232, ry);
+      ctx.textAlign = 'right';
+      ctx.font = '600 44px Inter, sans-serif';
+      ctx.fillStyle = '#e2f1e8';
+      ctx.fillText(km, w - 135, ry);
+      ctx.fillStyle = '#ffffff';
+    });
 
-    ctx.font = '600 40px Inter, sans-serif';
-    ctx.fillStyle = '#d4e9dd';
-    ctx.fillText(`${destB}   →`, 234, 174);
-
-    // Downward lane arrows on right
-    ctx.fillStyle = '#f2f5f3';
-    for (let i = 0; i < 2; i++) {
-      const ax = w - 180 + i * 90;
-      ctx.fillRect(ax - 8, 70, 16, 86);
+    // Crisp upward lane arrows on right
+    for (let i = 0; i < 3; i++) {
+      const ax = w - 74;
+      const ay = 86 + i * 72;
+      ctx.fillRect(ax - 5, ay - 6, 10, 34);
       ctx.beginPath();
-      ctx.moveTo(ax, 194);
-      ctx.lineTo(ax - 28, 144);
-      ctx.lineTo(ax + 28, 144);
+      ctx.moveTo(ax, ay - 26);
+      ctx.lineTo(ax - 18, ay);
+      ctx.lineTo(ax + 18, ay);
       ctx.closePath();
       ctx.fill();
     }
