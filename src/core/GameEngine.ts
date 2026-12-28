@@ -1113,9 +1113,10 @@ export class GameEngine {
         <h3>⬇ ${title}</h3>
         <p>${intro}</p>
         <ol class="install-modal-steps">${stepsHtml}</ol>
-        <div class="install-modal-actions">
-          <button type="button" class="install-modal-btn" id="im-copy-btn">${hi ? 'Copy Link' : 'Copy Link'}</button>
-          <button type="button" class="install-modal-btn primary" id="im-close-btn">${hi ? 'ठीक है' : 'Got It'}</button>
+        <div class="install-modal-actions" style="flex-wrap:wrap">
+          ${!isIOS ? `<a class="install-modal-btn primary" href="https://github.com/sainisun/shuto-horizon/releases/latest/download/ShutoHorizon.apk" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">⬇ Download Android APK</a>` : ''}
+          <button type="button" class="install-modal-btn" id="im-copy-btn">Copy Link</button>
+          <button type="button" class="install-modal-btn" id="im-close-btn">${hi ? 'ठीक है' : 'Got It'}</button>
         </div>
       </div>
     `;

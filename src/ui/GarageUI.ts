@@ -64,7 +64,10 @@ export class GarageUI {
       window.matchMedia('(display-mode: standalone)').matches ||
       window.matchMedia('(display-mode: fullscreen)').matches ||
       (navigator as unknown as { standalone?: boolean }).standalone === true;
-    this.showInstallBtn = !standalone;
+    const isNative = Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
+    this.showInstallBtn = !standalone && !isNative;
 
     this.root.innerHTML = `<div class="garage-layer" id="garage-layer"></div>`;
     this.layer = this.root.querySelector('#garage-layer')!;
