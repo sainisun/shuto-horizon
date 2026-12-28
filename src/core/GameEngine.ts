@@ -186,6 +186,8 @@ export class GameEngine {
   private fpsFrames = 0;
   private fpsClock = 0;
   private currentFps = 60;
+  private lowFpsSec = 0;
+  private wingAirbrakeAngle = 0;
   private dashUpdateTimer = 0;
 
   private tmpVecA = new THREE.Vector3();
@@ -1215,6 +1217,19 @@ export class GameEngine {
     this.fpsClock += rawDt;
     if (this.fpsClock >= 0.45) {
       this.currentFps = Math.round(this.fpsFrames / this.fpsClock);
+      if (this.mode === 'driving' && this.currentQuality !== 'low') {
+        if (this.currentFps < 40) {
+          this.lowFpsSec += this.fpsClock;
+          if (this.lowFpsSec >= 3.0) {
+            const order: QualityPreset[] = ['low', 'medium', 'high', 'ultra'];
+            const idx = order.indexOf(this.currentQuality);
+            if (idx > 0) this.applyQuality(order[idx - 1]);
+            this.lowFpsSec = 0;
+          }
+        } else {
+          this.lowFpsSec = Math.max(0, this.lowFpsSec - this.fpsClock);
+        }
+      }
       this.fpsFrames = 0;
       this.fpsClock = 0;
     }
@@ -1609,7 +1624,23 @@ export class GameEngine {
     for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
     for (const m of rig.brakeDiscMaterials) m.emissiveIntensity = p.brakeTemp * 1.65;
 
-    this.vehicleLoader.setLightsState(rig, this.headlightsOn, p.brake > 0.1 || this.input.handbrake, isNight || p.currentFrame.inTunnel);
+    const wCfg = WEATHER_CONFIGS[this.currentWeather];
+    const isLowLight = wCfg.sunElevation <= 18;
+    const isBraking = p.brake > 0.1 || this.input.handbrake;
+    this.vehicleLoader.setLightsState(rig, this.headlightsOn, isBraking, isNight || p.currentFrame.inTunnel, isLowLight);
+
+    // Active aero rear-wing airbrake tilt on heavy braking above 65 km/h
+    const targetWingPitch = isBraking && p.getSpeedKmh() > 65 ? 0.34 : p.nitroActive ? -0.06 : 0;
+    this.wingAirbrakeAngle = THREE.MathUtils.lerp(this.wingAirbrakeAngle, targetWingPitch, Math.min(1, dt * 10));
+    if (rig.wingGroup && rig.damage.rear < 0.25) {
+      rig.wingGroup.rotation.x = this.wingAirbrakeAngle;
+    }
+
+    // Subtle futuristic underglow pulse when nitro fires
+    if (rig.underglowMesh && rig.underglowMesh.visible) {
+      const mat = rig.underglowMesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = p.nitroActive ? 0.85 + Math.sin(this.totalTimeSec * 24) * 0.12 : 0.62;
+    }
 
     for (const flame of rig.nitroFlames) {
       flame.visible = p.nitroActive;
