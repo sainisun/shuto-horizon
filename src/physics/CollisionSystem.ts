@@ -19,7 +19,8 @@ export class CollisionSystem {
     traffic: TrafficManager,
     rivals: RivalManager | null,
     onCollision: (ev: CollisionEvent) => void,
-    onNearMiss: (bonus: number) => void
+    onNearMiss: (bonus: number) => void,
+    onTakedown?: (rivalName: string, pos: THREE.Vector3) => void
   ): void {
     const halfRoadW = _spline.halfRoadWidth;
     const carHalfW = player.spec.dimensions.width * 0.5;
@@ -153,13 +154,14 @@ export class CollisionSystem {
         const latDist = Math.abs(player.lateral - rv.lateral);
         const clearedVert = Math.abs(player.heightAboveRoad - rv.heightAboveRoad) > 1.25;
 
-        if (lonOverlap && latDist < combinedHalfW && !clearedVert) {
+        if (lonOverlap && latDist < combinedHalfW && !clearedVert && !rv.eliminated) {
           const side = player.lateral >= rv.lateral ? 1 : -1;
           const relSpeedMs = Math.max(2, Math.abs(player.speedForward - rv.speedMs));
           const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 38 + 0.14, 0.16, 0.72);
+          const sideSlam = Math.abs(player.speedLateral) > 8.5 && player.getSpeedKmh() > 130;
 
           player.lateral = THREE.MathUtils.clamp(rv.lateral + side * (combinedHalfW + 0.12), -wallLimit, wallLimit);
-          rv.lateral = THREE.MathUtils.clamp(rv.lateral - side * 0.45, -wallLimit, wallLimit);
+          rv.lateral = THREE.MathUtils.clamp(rv.lateral - side * (sideSlam ? 2.6 : 0.45), -wallLimit, wallLimit);
           player.speedLateral = side * 3.5;
 
           const wasBehind = player.prevS < rv.s - combinedHalfL * 0.6;
@@ -168,10 +170,15 @@ export class CollisionSystem {
             rv.speedMs = Math.min(rv.maxSpeedMs * 1.05, rv.speedMs + relSpeedMs * 0.25);
           }
 
+          if (sideSlam || (wasBehind && relSpeedMs > 28 && player.nitroActive)) {
+            rivals.triggerTakedown(rv);
+            onTakedown?.(rv.name, player.worldPos.clone().addScaledVector(player.currentFrame.right, -side * carHalfW));
+          }
+
           onCollision({
             type: 'rival',
             zone: wasBehind ? 'front' : side > 0 ? 'left' : 'right',
-            intensity: impactIntensity,
+            intensity: sideSlam ? 0.35 : impactIntensity,
             relSpeedMs,
             worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.right, -side * carHalfW),
             normal: player.currentFrame.right.clone().multiplyScalar(side),

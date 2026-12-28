@@ -3,21 +3,23 @@ import type { CameraMode } from '../types';
 import type { VehicleRig } from '../assets/VehicleLoader';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
 
-export const CAMERA_MODES: CameraMode[] = ['chase_near', 'chase_far', 'bumper', 'cockpit'];
+export const CAMERA_MODES: CameraMode[] = ['chase_near', 'chase_far', 'bumper', 'cockpit', 'look_back'];
 
 export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase_near: 'Chase Near',
   chase_far: 'Chase Far',
-  bumper: 'Hood / Bumper',
+  bumper: 'Hood',
   cockpit: 'Cockpit',
+  look_back: 'Rear',
 };
 
 /**
- * 4-mode cinematic vehicle camera rig with smooth lag, speed-based dynamic FOV,
- * nitro kickback, and impact camera shake.
+ * 5-mode cinematic vehicle camera rig with smooth lag, speed-based dynamic FOV,
+ * rear-view look-back, nitro kickback, and impact camera shake.
  */
 export class CameraRig {
   public mode: CameraMode = 'chase_near';
+  public forceLookBack = false;
   public shakeIntensity = 0;
 
   private currentPos = new THREE.Vector3(0, 14, 10);
@@ -50,24 +52,29 @@ export class CameraRig {
     const q = physics.worldQuat;
     const p = physics.worldPos;
     const speedNorm = THREE.MathUtils.clamp(physics.getSpeedKmh() / 350, 0, 1);
+    const activeMode: CameraMode = this.forceLookBack ? 'look_back' : this.mode;
 
-    if (this.mode === 'chase_near') {
+    if (activeMode === 'look_back') {
+      this.tmpOffset.set(0, 2.35, -5.8);
+      this.tmpLookOffset.set(0, 1.0, 24);
+      this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
+      this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
+    } else if (activeMode === 'chase_near') {
       this.tmpOffset.set(0, 2.25 + speedNorm * 0.25, 6.2 + (physics.nitroActive ? 0.85 : 0) + speedNorm * 0.55);
       this.tmpLookOffset.set(0, 1.05, -14);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
-    } else if (this.mode === 'chase_far') {
+    } else if (activeMode === 'chase_far') {
       this.tmpOffset.set(0, 3.4 + speedNorm * 0.4, 9.2 + (physics.nitroActive ? 1.1 : 0) + speedNorm * 0.8);
       this.tmpLookOffset.set(0, 1.1, -18);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
-    } else if (this.mode === 'bumper') {
+    } else if (activeMode === 'bumper') {
       this.tmpOffset.set(0, 0.92, -1.65);
       this.tmpLookOffset.set(0, 0.78, -28);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else {
-      // Cockpit view anchored directly to interior CockpitCamera anchor
       rig.cockpitAnchor.getWorldPosition(this.desiredPos);
       this.tmpLookOffset.set(-0.34, rig.cockpitAnchor.position.y - 0.04, -26);
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));

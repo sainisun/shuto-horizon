@@ -8,6 +8,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'shuto',
     weather: 'night',
     distanceKm: 1.8,
+    targetTimeSec: 34,
     rivalCount: 3,
     rivalSkillMin: 0.56,
     rivalSkillMax: 0.70,
@@ -15,6 +16,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 1200,
     rampDensity: 'normal',
     description: 'Beat 3 rival supercars across wide open night lanes with clean gaps.',
+    missions: [
+      { id: 'l1_win', kind: 'win', target: 1, labelEn: 'Win 1st place', labelHi: '1st स्थान जीतें', rewardCredits: 400 },
+      { id: 'l1_nm', kind: 'near_miss', target: 2, labelEn: '2 Near Misses', labelHi: '2 क्लोज़ पास', rewardCredits: 300 },
+      { id: 'l1_spd', kind: 'top_speed', target: 260, labelEn: 'Hit 260 km/h', labelHi: '260 km/h छुएँ', rewardCredits: 300 },
+    ],
   },
   {
     level: 2,
@@ -23,6 +29,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'wangan',
     weather: 'sunset',
     distanceKm: 2.3,
+    targetTimeSec: 38,
     rivalCount: 4,
     rivalSkillMin: 0.60,
     rivalSkillMax: 0.74,
@@ -30,6 +37,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 1600,
     rampDensity: 'normal',
     description: '5-lane ocean straightaways over the suspension bridge at sunset.',
+    missions: [
+      { id: 'l2_win', kind: 'win', target: 1, labelEn: 'Win 1st place', labelHi: '1st स्थान जीतें', rewardCredits: 500 },
+      { id: 'l2_coins', kind: 'coins', target: 3, labelEn: 'Grab 3 coins', labelHi: '3 कॉइन उठाएँ', rewardCredits: 350 },
+      { id: 'l2_spd', kind: 'top_speed', target: 300, labelEn: 'Hit 300 km/h', labelHi: '300 km/h छुएँ', rewardCredits: 350 },
+    ],
   },
   {
     level: 3,
@@ -38,6 +50,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'green_valley',
     weather: 'day',
     distanceKm: 2.6,
+    targetTimeSec: 44,
     rivalCount: 4,
     rivalSkillMin: 0.64,
     rivalSkillMax: 0.78,
@@ -45,6 +58,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 2100,
     rampDensity: 'normal',
     description: 'Carve through sunlit green mountains and launch over valley crests.',
+    missions: [
+      { id: 'l3_jump', kind: 'jump_dist', target: 35, labelEn: 'Jump 35m+', labelHi: '35m+ जंप करें', rewardCredits: 450 },
+      { id: 'l3_dmg', kind: 'low_damage', target: 25, labelEn: 'Finish <25% damage', labelHi: '<25% डैमेज से जीतें', rewardCredits: 450 },
+      { id: 'l3_win', kind: 'win', target: 1, labelEn: 'Win 1st place', labelHi: '1st स्थान जीतें', rewardCredits: 550 },
+    ],
   },
   {
     level: 4,
@@ -53,6 +71,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'desert_hot',
     weather: 'hot_sunny',
     distanceKm: 2.9,
+    targetTimeSec: 46,
     rivalCount: 5,
     rivalSkillMin: 0.68,
     rivalSkillMax: 0.81,
@@ -60,6 +79,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 2800,
     rampDensity: 'high',
     description: 'Blazing canyon expressway with big high-speed air jump ramps.',
+    missions: [
+      { id: 'l4_jump', kind: 'jump_dist', target: 50, labelEn: 'Jump 50m+', labelHi: '50m+ जंप करें', rewardCredits: 600 },
+      { id: 'l4_coins', kind: 'coins', target: 5, labelEn: 'Grab 5 coins', labelHi: '5 कॉइन उठाएँ', rewardCredits: 500 },
+      { id: 'l4_td', kind: 'takedown', target: 1, labelEn: '1 Takedown', labelHi: '1 टेकडाउन करें', rewardCredits: 650 },
+    ],
   },
   {
     level: 5,
@@ -68,6 +92,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'alpine_snow',
     weather: 'snow',
     distanceKm: 3.1,
+    targetTimeSec: 52,
     rivalCount: 5,
     rivalSkillMin: 0.70,
     rivalSkillMax: 0.83,
@@ -75,6 +100,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 3500,
     rampDensity: 'normal',
     description: 'Slippery winter grip between towering snow-covered alpine peaks.',
+    missions: [
+      { id: 'l5_win', kind: 'win', target: 1, labelEn: 'Win 1st place', labelHi: '1st स्थान जीतें', rewardCredits: 750 },
+      { id: 'l5_nm', kind: 'near_miss', target: 4, labelEn: '4 Near Misses', labelHi: '4 क्लोज़ पास', rewardCredits: 600 },
+      { id: 'l5_dmg', kind: 'low_damage', target: 20, labelEn: 'Finish <20% damage', labelHi: '<20% डैमेज रखें', rewardCredits: 600 },
+    ],
   },
   {
     level: 6,
@@ -83,6 +113,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'osaka',
     weather: 'night',
     distanceKm: 3.5,
+    targetTimeSec: 55,
     rivalCount: 5,
     rivalSkillMin: 0.74,
     rivalSkillMax: 0.87,
@@ -90,6 +121,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 4200,
     rampDensity: 'normal',
     description: 'Navigate echoing sodium tunnels and outrun five fierce rivals.',
+    missions: [
+      { id: 'l6_nm', kind: 'near_miss', target: 5, labelEn: '5 Near Misses', labelHi: '5 क्लोज़ पास', rewardCredits: 750 },
+      { id: 'l6_spd', kind: 'top_speed', target: 325, labelEn: 'Hit 325 km/h', labelHi: '325 km/h छुएँ', rewardCredits: 700 },
+      { id: 'l6_td', kind: 'takedown', target: 1, labelEn: '1 Takedown', labelHi: '1 टेकडाउन करें', rewardCredits: 800 },
+    ],
   },
   {
     level: 7,
@@ -98,6 +134,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'hakone',
     weather: 'day',
     distanceKm: 3.6,
+    targetTimeSec: 60,
     rivalCount: 6,
     rivalSkillMin: 0.78,
     rivalSkillMax: 0.90,
@@ -105,6 +142,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 5200,
     rampDensity: 'high',
     description: 'Technical mountain curves framed by cherry blossoms and steep drops.',
+    missions: [
+      { id: 'l7_jump', kind: 'jump_dist', target: 55, labelEn: 'Jump 55m+', labelHi: '55m+ जंप करें', rewardCredits: 850 },
+      { id: 'l7_win', kind: 'win', target: 1, labelEn: 'Win 1st place', labelHi: '1st स्थान जीतें', rewardCredits: 1000 },
+      { id: 'l7_coins', kind: 'coins', target: 5, labelEn: 'Grab 5 coins', labelHi: '5 कॉइन उठाएँ', rewardCredits: 700 },
+    ],
   },
   {
     level: 8,
@@ -113,6 +155,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'shuto',
     weather: 'night_rain',
     distanceKm: 4.0,
+    targetTimeSec: 62,
     rivalCount: 6,
     rivalSkillMin: 0.82,
     rivalSkillMax: 0.94,
@@ -120,6 +163,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 6400,
     rampDensity: 'normal',
     description: 'Wet reflective asphalt and heavy spray demand full driver control.',
+    missions: [
+      { id: 'l8_nm', kind: 'near_miss', target: 6, labelEn: '6 Near Misses', labelHi: '6 क्लोज़ पास', rewardCredits: 1000 },
+      { id: 'l8_dmg', kind: 'low_damage', target: 18, labelEn: 'Finish <18% damage', labelHi: '<18% डैमेज रखें', rewardCredits: 1000 },
+      { id: 'l8_win', kind: 'win', target: 1, labelEn: 'Win 1st place', labelHi: '1st स्थान जीतें', rewardCredits: 1200 },
+    ],
   },
   {
     level: 9,
@@ -128,6 +176,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'alpine_snow',
     weather: 'snow',
     distanceKm: 4.5,
+    targetTimeSec: 72,
     rivalCount: 7,
     rivalSkillMin: 0.86,
     rivalSkillMax: 0.97,
@@ -135,6 +184,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 8200,
     rampDensity: 'high',
     description: 'Seven elite hypercars battling through a snowy mountain blizzard.',
+    missions: [
+      { id: 'l9_td', kind: 'takedown', target: 2, labelEn: '2 Takedowns', labelHi: '2 टेकडाउन करें', rewardCredits: 1300 },
+      { id: 'l9_spd', kind: 'top_speed', target: 350, labelEn: 'Hit 350 km/h', labelHi: '350 km/h छुएँ', rewardCredits: 1200 },
+      { id: 'l9_win', kind: 'win', target: 1, labelEn: 'Win 1st place', labelHi: '1st स्थान जीतें', rewardCredits: 1500 },
+    ],
   },
   {
     level: 10,
@@ -143,6 +197,7 @@ export const LEVELS: LevelConfig[] = [
     highwayId: 'desert_hot',
     weather: 'sunset',
     distanceKm: 5.2,
+    targetTimeSec: 76,
     rivalCount: 7,
     rivalSkillMin: 0.90,
     rivalSkillMax: 1.02,
@@ -150,6 +205,11 @@ export const LEVELS: LevelConfig[] = [
     rewardCredits: 12000,
     rampDensity: 'high',
     description: 'Championship finale with massive desert jumps and top-tier rivals.',
+    missions: [
+      { id: 'l10_jump', kind: 'jump_dist', target: 65, labelEn: 'Jump 65m+', labelHi: '65m+ जंप करें', rewardCredits: 1800 },
+      { id: 'l10_spd', kind: 'top_speed', target: 380, labelEn: 'Hit 380 km/h', labelHi: '380 km/h छुएँ', rewardCredits: 1800 },
+      { id: 'l10_win', kind: 'win', target: 1, labelEn: 'Win Championship', labelHi: 'चैंपियनशिप जीतें', rewardCredits: 2500 },
+    ],
   },
 ];
 

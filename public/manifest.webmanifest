@@ -1,7 +1,7 @@
 {
-  "name": "SHUTO HORIZON — Supercar Highway",
+  "name": "SHUTO HORIZON — 3D Supercar Racing",
   "short_name": "Shuto Horizon",
-  "description": "3D endless supercar highway racing game with Bugatti & Lamborghini inspired hypercars, tilt steering, crash damage, and offline play.",
+  "description": "3D highway racing game with 10 racing levels, 8 original supercars, car tuning upgrades, 7 biomes & weather modes, jump ramps, and real crash damage.",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

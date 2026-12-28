@@ -216,8 +216,8 @@ export class HighwayStreamer {
         this.config.biome === 'snow_alpine'
           ? this.palette.snowGroundMat
           : this.config.biome === 'desert'
-            ? this.palette.desertSandMat
-            : this.palette.greenHillMat;
+            ? this.palette.desertGroundMat
+            : this.palette.greenGroundMat;
       for (const side of [-1, 1]) {
         const innerX = side * halfW;
         const outerX = side * (halfW + 135);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CarSpec, HighwayConfig } from '../types';
+import type { CarSpec, HighwayConfig, RaceMarkerDot } from '../types';
 import type { SplineRoad } from './SplineRoad';
 
 export interface RivalRacer {
@@ -18,9 +18,12 @@ export interface RivalRacer {
   verticalVel: number;
   airborne: boolean;
   airPitch: number;
+  spinYaw: number;
   laneChangeTimer: number;
   finished: boolean;
   finishTimeSec: number;
+  eliminated: boolean;
+  takedownCooldown: number;
   active: boolean;
 }
 
@@ -35,9 +38,8 @@ const RIVAL_LIVERIES = [
 ];
 
 /**
- * Multi-car AI supercar racing manager!
- * Spawns up to 7 sleek rival supercars racing simultaneously on the highway,
- * weaving smoothly around traffic, launching off ramps/speed breakers, and competing to the finish line.
+ * Multi-car AI supercar racing manager with Takedowns, Knockout Elimination,
+ * live Leader Gap distance calculation, and minimap progress dots.
  */
 export class RivalManager {
   public readonly root = new THREE.Group();
@@ -56,7 +58,9 @@ export class RivalManager {
   private tmpBasis = new THREE.Matrix4();
   private tmpForward = new THREE.Vector3();
   private tmpQuatPitch = new THREE.Quaternion();
+  private tmpQuatYaw = new THREE.Quaternion();
   private xAxis = new THREE.Vector3(1, 0, 0);
+  private yAxis = new THREE.Vector3(0, 1, 0);
   private tmpFrame = {
     s: 0, position: new THREE.Vector3(), tangent: new THREE.Vector3(),
     right: new THREE.Vector3(), up: new THREE.Vector3(), curvature: 0, bank: 0, yaw: 0,
@@ -88,9 +92,12 @@ export class RivalManager {
         verticalVel: 0,
         airborne: false,
         airPitch: 0,
+        spinYaw: 0,
         laneChangeTimer: 2,
         finished: false,
         finishTimeSec: 0,
+        eliminated: false,
+        takedownCooldown: 0,
         active: false,
       });
     }
@@ -99,15 +106,10 @@ export class RivalManager {
   private createRivalMesh(color: string, accent: string): { group: THREE.Group; wheels: THREE.Object3D[] } {
     const group = new THREE.Group();
     const bodyMat = new THREE.MeshPhysicalMaterial({
-      color,
-      metalness: 0.82,
-      roughness: 0.14,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
+      color, metalness: 0.82, roughness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.03,
     });
     const accentMat = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.3, metalness: 0.4 });
 
-    // Low sleek widebody supercar silhouette
     const lower = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.46, 4.72), bodyMat);
     lower.position.set(0, 0.46, 0);
     lower.castShadow = true;
@@ -137,7 +139,6 @@ export class RivalManager {
       group.add(pylon, hl, tl);
     }
 
-    // Floating tiny diamond race marker above roof so rivals stand out unmistakably at 350+ km/h!
     const markerMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92 });
     const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), markerMat);
     marker.position.set(0, 2.05, 0);
@@ -154,7 +155,6 @@ export class RivalManager {
         wheels.push(w);
       }
     }
-
     return { group, wheels };
   }
 
@@ -182,7 +182,6 @@ export class RivalManager {
       const frac = activeCount <= 1 ? 0.5 : i / (activeCount - 1);
       rv.skill = skillMin + frac * (skillMax - skillMin);
       rv.maxSpeedMs = Math.max(66, (playerSpec.topSpeedKmh / 3.6) * rv.skill);
-      // Grid staggered nicely ahead of player so race action starts immediately!
       const laneIdx = minLane + (i % laneCount);
       rv.targetLane = laneIdx;
       rv.lateral = spline.getLaneOffset(laneIdx);
@@ -192,13 +191,45 @@ export class RivalManager {
       rv.verticalVel = 0;
       rv.airborne = false;
       rv.airPitch = 0;
+      rv.spinYaw = 0;
       rv.laneChangeTimer = 1.8 + Math.random() * 2.5;
       rv.finished = false;
       rv.finishTimeSec = 0;
+      rv.eliminated = false;
+      rv.takedownCooldown = 0;
       rv.active = true;
       rv.group.visible = true;
       this.syncTransform(rv, spline);
     }
+  }
+
+  public triggerTakedown(rv: RivalRacer): void {
+    if (rv.eliminated) return;
+    rv.eliminated = true;
+    rv.takedownCooldown = 3.0;
+    rv.speedMs *= 0.25;
+    rv.spinYaw = 0.01;
+  }
+
+  public eliminateLowest(playerS: number): { target: 'player' | RivalRacer | null } {
+    let minS = playerS;
+    let lowest: 'player' | RivalRacer | null = 'player';
+    let remainingRivals = 0;
+    for (const rv of this.racers) {
+      if (!rv.active || rv.eliminated) continue;
+      remainingRivals++;
+      if (rv.s < minS) {
+        minS = rv.s;
+        lowest = rv;
+      }
+    }
+    if (remainingRivals === 0) return { target: null };
+    if (lowest && lowest !== 'player') {
+      lowest.eliminated = true;
+      lowest.group.visible = false;
+      lowest.active = false;
+    }
+    return { target: lowest };
   }
 
   public hideAll(): void {
@@ -223,21 +254,30 @@ export class RivalManager {
 
     for (const rv of this.racers) {
       if (!rv.active) continue;
-
       if (!started) {
         this.syncTransform(rv, spline);
         continue;
       }
 
-      // Gentle competitive rubber-banding so packs stay exciting without cheating blatantly
+      if (rv.eliminated) {
+        rv.takedownCooldown -= dt;
+        rv.spinYaw += dt * 7.5;
+        rv.speedMs = Math.max(0, rv.speedMs - dt * 18);
+        rv.s += rv.speedMs * dt;
+        this.syncTransform(rv, spline);
+        if (rv.takedownCooldown <= 0) {
+          rv.active = false;
+          rv.group.visible = false;
+        }
+        continue;
+      }
+
       const deltaToPlayer = rv.s - playerS;
       let targetSpeed = rv.maxSpeedMs;
       if (deltaToPlayer > 180) targetSpeed *= 0.86;
       else if (deltaToPlayer < -150) targetSpeed *= 1.09;
-
       if (rv.finished) targetSpeed = Math.min(targetSpeed, 42);
 
-      // Avoid slowing down behind traffic by smoothly switching lanes ahead
       rv.laneChangeTimer -= dt;
       let blockedAhead = false;
       for (const tv of trafficPool) {
@@ -266,7 +306,6 @@ export class RivalManager {
         rv.lateral += Math.sign(latDiff) * Math.min(Math.abs(latDiff), dt * 6.2);
       }
 
-      // Rival ramp/speed-breaker jumping!
       const rampSample = spline.sampleRampAt(rv.s, rv.lateral);
       if (!rv.airborne) {
         if (rampSample.ramp && rampSample.slope > 0.08 && rv.speedMs > 28) {
@@ -295,23 +334,51 @@ export class RivalManager {
         rv.finishTimeSec = elapsedSec;
       }
 
-      for (const w of rv.wheelMeshes) {
-        w.rotation.x -= (rv.speedMs / 0.35) * dt;
-      }
-
+      for (const w of rv.wheelMeshes) w.rotation.x -= (rv.speedMs / 0.35) * dt;
       this.syncTransform(rv, spline);
     }
   }
 
-  public getPlayerPosition(playerS: number): { position: number; total: number } {
+  public getPlayerPosition(playerS: number, startS: number, raceDistanceM: number): {
+    position: number;
+    total: number;
+    leaderGapM: number;
+    dots: RaceMarkerDot[];
+  } {
     let ahead = 0;
     let total = 1;
+    let maxS = playerS;
+    const dots: RaceMarkerDot[] = [];
+    const span = Math.max(100, raceDistanceM - startS);
+
     for (const rv of this.racers) {
-      if (!rv.active) continue;
+      if (!rv.active || rv.eliminated) continue;
       total++;
       if (rv.s > playerS) ahead++;
+      if (rv.s > maxS) maxS = rv.s;
+      dots.push({
+        id: rv.name,
+        frac: THREE.MathUtils.clamp((rv.s - startS) / span, 0, 1),
+        color: rv.color,
+        isPlayer: false,
+      });
     }
-    return { position: ahead + 1, total };
+    dots.push({
+      id: 'YOU',
+      frac: THREE.MathUtils.clamp((playerS - startS) / span, 0, 1),
+      color: '#ffffff',
+      isPlayer: true,
+    });
+    return { position: ahead + 1, total, leaderGapM: Math.round(maxS - playerS), dots };
+  }
+
+  public getDraftingTarget(playerS: number, playerLat: number): RivalRacer | null {
+    for (const rv of this.racers) {
+      if (!rv.active || rv.eliminated) continue;
+      const ds = rv.s - playerS;
+      if (ds > 5 && ds < 34 && Math.abs(rv.lateral - playerLat) < 2.2) return rv;
+    }
+    return null;
   }
 
   private syncTransform(rv: RivalRacer, spline: SplineRoad): void {
@@ -324,6 +391,8 @@ export class RivalManager {
     this.tmpForward.copy(this.tmpFrame.tangent).negate();
     this.tmpBasis.makeBasis(this.tmpFrame.right, this.tmpFrame.up, this.tmpForward);
     rv.group.quaternion.setFromRotationMatrix(this.tmpBasis);
+    this.tmpQuatYaw.setFromAxisAngle(this.yAxis, rv.spinYaw);
+    rv.group.quaternion.multiply(this.tmpQuatYaw);
     this.tmpQuatPitch.setFromAxisAngle(this.xAxis, rv.airPitch);
     rv.group.quaternion.multiply(this.tmpQuatPitch);
   }

@@ -44,7 +44,7 @@ function createFinishBannerTexture(): THREE.CanvasTexture {
       ctx.fillRect(x, y, sz, sz);
     }
   }
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.94)';
   ctx.fillRect(156, 18, 200, 60);
   ctx.fillStyle = '#090d14';
   ctx.font = 'bold 40px sans-serif';
@@ -57,30 +57,87 @@ function createFinishBannerTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Generates realistic multi-octave displaced mountain peak geometry with slope & height vertex colors.
+ */
+function buildDisplacedMountainGeo(kind: 'green' | 'snow' | 'desert'): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(48, 86, 16, 8);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const col = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const hNorm = (y + 43) / 86; // 0 bottom .. 1 apex
+    const ang = Math.atan2(z, x);
+
+    // Organic craggy ridge displacement (never a smooth toy cone!)
+    const ridge = Math.sin(ang * 5.0 + y * 0.08) * 0.16 + Math.cos(ang * 3.0 - y * 0.12) * 0.12;
+    const micro = (hash(i * 1.37) - 0.5) * 0.10;
+    const radScale = (1 + ridge + micro) * (kind === 'desert' ? 1.15 : 1.0);
+    x *= radScale;
+    z *= radScale;
+
+    if (kind === 'desert' && hNorm > 0.72) {
+      // Terracotta flat-topped canyon mesa stratification!
+      y = 43 * 0.44 + (hNorm - 0.72) * 6.0;
+    } else if (hNorm > 0.85) {
+      y += (hash(i * 2.9) - 0.5) * 3.5;
+    }
+    pos.setXYZ(i, x, y, z);
+
+    if (kind === 'snow') {
+      if (hNorm > 0.58 + ridge * 0.35) col.set('#eef5fc');
+      else if (hNorm > 0.35) col.set('#627488');
+      else col.set('#3d4c5c');
+    } else if (kind === 'desert') {
+      // Warm stratified sandstone bands
+      const band = Math.sin(hNorm * 22.0) * 0.5 + 0.5;
+      col.set('#9e4e31').lerp(new THREE.Color('#c87648'), band);
+      if (hNorm > 0.7) col.lerp(new THREE.Color('#d99b6a'), 0.45);
+    } else {
+      // Lush green valley hills fading to mossy rock higher up
+      if (hNorm > 0.74) col.set('#5e6b64');
+      else if (hNorm > 0.45) col.set('#2c6638');
+      else col.set('#1f4f2b');
+    }
+    colors[i * 3] = col.r;
+    colors[i * 3 + 1] = col.g;
+    colors[i * 3 + 2] = col.b;
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Shared immutable geometries and materials for zero per-chunk GPU leaks across all 5 biomes.
  */
 export class BiomeAssetPalette {
   public concreteMat: THREE.MeshStandardMaterial;
   public darkSteelMat: THREE.MeshStandardMaterial;
   public lampGlowMat: THREE.MeshStandardMaterial;
+  public lampPoolMat: THREE.MeshBasicMaterial;
   public tunnelLightMat: THREE.MeshStandardMaterial;
   public tunnelWallMat: THREE.MeshStandardMaterial;
-  public buildingMat: THREE.MeshStandardMaterial;
+  public buildingMats: THREE.MeshStandardMaterial[];
   public desertBuildingMat: THREE.MeshStandardMaterial;
   public buildingRoofMat: THREE.MeshStandardMaterial;
   public billboardMats: THREE.MeshBasicMaterial[];
   public bridgeRedMat: THREE.MeshStandardMaterial;
+  public cableMat: THREE.MeshStandardMaterial;
   public pineLeafMat: THREE.MeshStandardMaterial;
   public snowPineMat: THREE.MeshStandardMaterial;
   public snowCapMat: THREE.MeshStandardMaterial;
-  public greenHillMat: THREE.MeshStandardMaterial;
-  public desertSandMat: THREE.MeshStandardMaterial;
-  public desertMesaMat: THREE.MeshStandardMaterial;
+  public mountainVertexMat: THREE.MeshStandardMaterial;
+  public greenGroundMat: THREE.MeshStandardMaterial;
+  public snowGroundMat: THREE.MeshStandardMaterial;
+  public desertGroundMat: THREE.MeshStandardMaterial;
   public palmLeafMat: THREE.MeshStandardMaterial;
   public sakuraLeafMat: THREE.MeshStandardMaterial;
   public trunkMat: THREE.MeshStandardMaterial;
-  public rockMat: THREE.MeshStandardMaterial;
-  public snowRockMat: THREE.MeshStandardMaterial;
   public pillarMat: THREE.MeshStandardMaterial;
   public tollRoofMat: THREE.MeshStandardMaterial;
   public signBackMat: THREE.MeshStandardMaterial;
@@ -88,23 +145,25 @@ export class BiomeAssetPalette {
   public jumpRampMat: THREE.MeshStandardMaterial;
   public jumpRampSideMat: THREE.MeshStandardMaterial;
   public finishBannerMat: THREE.MeshBasicMaterial;
-  public snowGroundMat: THREE.MeshStandardMaterial;
+  public speedCamMat: THREE.MeshStandardMaterial;
+  public antennaLightMat: THREE.MeshBasicMaterial;
 
   public poleGeo: THREE.CylinderGeometry;
   public armGeo: THREE.BoxGeometry;
   public lampHeadGeo: THREE.BoxGeometry;
+  public lampPoolGeo: THREE.PlaneGeometry;
   public pillarGeo: THREE.BoxGeometry;
   public boxGeo: THREE.BoxGeometry;
   public pineGeo: THREE.ConeGeometry;
+  public pineTierGeo: THREE.ConeGeometry;
   public pineTopGeo: THREE.ConeGeometry;
-  public mountainGeo: THREE.ConeGeometry;
-  public mountainCapGeo: THREE.ConeGeometry;
-  public mesaGeo: THREE.CylinderGeometry;
+  public greenMtnGeo: THREE.BufferGeometry;
+  public snowMtnGeo: THREE.BufferGeometry;
+  public desertMtnGeo: THREE.BufferGeometry;
   public trunkGeo: THREE.CylinderGeometry;
   public palmTrunkGeo: THREE.CylinderGeometry;
-  public palmFrondGeo: THREE.ConeGeometry;
   public sakuraGeo: THREE.DodecahedronGeometry;
-  public rockGeo: THREE.DodecahedronGeometry;
+  public cableGeo: THREE.CylinderGeometry;
 
   private textures: ProceduralTextures;
   private localTextures: THREE.CanvasTexture[] = [];
@@ -113,7 +172,10 @@ export class BiomeAssetPalette {
     this.textures = textures;
     const concrete = textures.getConcreteTextures();
     const tunnelTile = textures.getTunnelTileTextures();
-    const winTex = textures.getBuildingWindowTextures();
+    const facades = textures.getBuildingFacadeSets();
+    const grassTex = textures.getTerrainTextures('grass');
+    const snowTex = textures.getTerrainTextures('snow');
+    const sandTex = textures.getTerrainTextures('sand');
 
     const sbTex = createHazardStripeTexture('#facc15', '#17191f');
     const rampTex = createHazardStripeTexture('#f97316', '#f8fafc');
@@ -137,6 +199,15 @@ export class BiomeAssetPalette {
       roughness: 0.2,
     });
 
+    this.lampPoolMat = new THREE.MeshBasicMaterial({
+      map: textures.getLightPoolTexture(),
+      color: config.lampColor,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
     this.tunnelLightMat = new THREE.MeshStandardMaterial({
       color: config.id === 'osaka' ? '#ff9d42' : '#d8eeff',
       emissive: config.id === 'osaka' ? '#ff8b2e' : '#b7deff',
@@ -153,60 +224,78 @@ export class BiomeAssetPalette {
       side: THREE.DoubleSide,
     });
 
-    this.buildingMat = new THREE.MeshStandardMaterial({
-      map: winTex.map,
-      normalMap: winTex.normalMap,
-      roughnessMap: winTex.roughnessMap,
+    this.buildingMats = facades.map((f, i) => new THREE.MeshStandardMaterial({
+      map: f.map,
+      normalMap: f.normalMap,
+      roughnessMap: f.roughnessMap,
       emissive: '#ffffff',
-      emissiveMap: winTex.emissiveMap,
+      emissiveMap: f.emissiveMap,
       emissiveIntensity: 1.35,
-      roughness: 0.35,
-      metalness: 0.55,
-    });
+      roughness: i === 1 ? 0.22 : 0.38,
+      metalness: i === 1 ? 0.72 : 0.48,
+    }));
 
     this.desertBuildingMat = new THREE.MeshStandardMaterial({
-      map: winTex.map,
-      color: '#e8d4b5',
-      roughness: 0.52,
-      metalness: 0.25,
+      map: facades[2].map,
+      color: '#eed8b6',
+      roughness: 0.46,
+      metalness: 0.32,
     });
 
-    this.buildingRoofMat = new THREE.MeshStandardMaterial({ color: '#22262e', roughness: 0.8, metalness: 0.25 });
+    this.buildingRoofMat = new THREE.MeshStandardMaterial({ color: '#1e242c', roughness: 0.8, metalness: 0.3 });
+    this.antennaLightMat = new THREE.MeshBasicMaterial({ color: '#ff3b3b' });
 
     this.billboardMats = textures.getBillboardTextures().map(
       (tex) => new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.4, 1.4, 1.4) })
     );
 
-    this.bridgeRedMat = new THREE.MeshStandardMaterial({ color: '#c94032', metalness: 0.45, roughness: 0.48 });
-    this.pineLeafMat = new THREE.MeshStandardMaterial({ color: '#1d4f32', roughness: 0.92 });
-    this.snowPineMat = new THREE.MeshStandardMaterial({ color: '#284a40', roughness: 0.92 });
-    this.snowCapMat = new THREE.MeshStandardMaterial({ color: '#f2f7fc', roughness: 0.68, metalness: 0.04 });
-    this.snowGroundMat = new THREE.MeshStandardMaterial({ color: '#e6eff7', roughness: 0.82, side: THREE.DoubleSide });
-    this.greenHillMat = new THREE.MeshStandardMaterial({ color: '#2d6636', roughness: 0.94, flatShading: true, side: THREE.DoubleSide });
-    this.desertSandMat = new THREE.MeshStandardMaterial({ color: '#d4a36e', roughness: 0.96, side: THREE.DoubleSide });
-    this.desertMesaMat = new THREE.MeshStandardMaterial({ color: '#a85a3a', roughness: 0.94, flatShading: true });
+    this.bridgeRedMat = new THREE.MeshStandardMaterial({ color: '#c94032', metalness: 0.48, roughness: 0.42 });
+    this.cableMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.82, roughness: 0.25 });
+    this.pineLeafMat = new THREE.MeshStandardMaterial({ color: '#1b4f30', roughness: 0.92 });
+    this.snowPineMat = new THREE.MeshStandardMaterial({ color: '#24463c', roughness: 0.92 });
+    this.snowCapMat = new THREE.MeshStandardMaterial({ color: '#f2f7fc', roughness: 0.62, metalness: 0.05 });
+
+    this.mountainVertexMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.94,
+      flatShading: true,
+    });
+
+    this.greenGroundMat = new THREE.MeshStandardMaterial({
+      map: grassTex.map,
+      normalMap: grassTex.normalMap,
+      roughnessMap: grassTex.roughnessMap,
+      roughness: 0.95,
+      side: THREE.DoubleSide,
+    });
+    this.snowGroundMat = new THREE.MeshStandardMaterial({
+      map: snowTex.map,
+      normalMap: snowTex.normalMap,
+      roughnessMap: snowTex.roughnessMap,
+      roughness: 0.72,
+      side: THREE.DoubleSide,
+    });
+    this.desertGroundMat = new THREE.MeshStandardMaterial({
+      map: sandTex.map,
+      normalMap: sandTex.normalMap,
+      roughnessMap: sandTex.roughnessMap,
+      roughness: 0.95,
+      side: THREE.DoubleSide,
+    });
+
     this.palmLeafMat = new THREE.MeshStandardMaterial({ color: '#3b7a38', roughness: 0.88 });
     this.sakuraLeafMat = new THREE.MeshStandardMaterial({ color: '#f2b8c9', roughness: 0.82 });
     this.trunkMat = new THREE.MeshStandardMaterial({ color: '#4c382a', roughness: 0.95 });
-    this.rockMat = new THREE.MeshStandardMaterial({ color: '#586068', roughness: 0.95, flatShading: true });
-    this.snowRockMat = new THREE.MeshStandardMaterial({ color: '#7b8a99', roughness: 0.9, flatShading: true });
     this.pillarMat = new THREE.MeshStandardMaterial({ color: '#565c64', roughness: 0.9, metalness: 0.08 });
     this.tollRoofMat = new THREE.MeshStandardMaterial({ color: '#d8dee6', roughness: 0.42, metalness: 0.4 });
     this.signBackMat = new THREE.MeshStandardMaterial({ color: '#283038', roughness: 0.65, metalness: 0.4 });
+    this.speedCamMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', emissive: '#38bdf8', emissiveIntensity: 1.6, metalness: 0.6 });
 
     this.speedBreakerMat = new THREE.MeshStandardMaterial({
-      map: sbTex,
-      roughness: 0.58,
-      metalness: 0.12,
-      emissive: '#facc15',
-      emissiveIntensity: 0.18,
+      map: sbTex, roughness: 0.58, metalness: 0.12, emissive: '#facc15', emissiveIntensity: 0.2,
     });
     this.jumpRampMat = new THREE.MeshStandardMaterial({
-      map: rampTex,
-      roughness: 0.36,
-      metalness: 0.35,
-      emissive: '#f97316',
-      emissiveIntensity: 0.32,
+      map: rampTex, roughness: 0.34, metalness: 0.38, emissive: '#f97316', emissiveIntensity: 0.35,
     });
     this.jumpRampSideMat = new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.72, roughness: 0.4 });
     this.finishBannerMat = new THREE.MeshBasicMaterial({ map: finishTex, side: THREE.DoubleSide });
@@ -214,18 +303,20 @@ export class BiomeAssetPalette {
     this.poleGeo = new THREE.CylinderGeometry(0.11, 0.15, 7.6, 8);
     this.armGeo = new THREE.BoxGeometry(2.6, 0.14, 0.18);
     this.lampHeadGeo = new THREE.BoxGeometry(0.9, 0.12, 0.34);
+    this.lampPoolGeo = new THREE.PlaneGeometry(11.5, 11.5);
+    this.lampPoolGeo.rotateX(-Math.PI / 2);
     this.pillarGeo = new THREE.BoxGeometry(2.8, 36, 2.8);
     this.boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.pineGeo = new THREE.ConeGeometry(2.6, 7.2, 7);
-    this.pineTopGeo = new THREE.ConeGeometry(1.75, 4.4, 7);
-    this.mountainGeo = new THREE.ConeGeometry(42, 74, 8);
-    this.mountainCapGeo = new THREE.ConeGeometry(17.5, 29, 8);
-    this.mesaGeo = new THREE.CylinderGeometry(18, 32, 34, 7);
+    this.pineGeo = new THREE.ConeGeometry(2.8, 5.4, 7);
+    this.pineTierGeo = new THREE.ConeGeometry(2.15, 4.4, 7);
+    this.pineTopGeo = new THREE.ConeGeometry(1.4, 3.6, 7);
+    this.greenMtnGeo = buildDisplacedMountainGeo('green');
+    this.snowMtnGeo = buildDisplacedMountainGeo('snow');
+    this.desertMtnGeo = buildDisplacedMountainGeo('desert');
     this.trunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.2, 6);
     this.palmTrunkGeo = new THREE.CylinderGeometry(0.22, 0.36, 9.2, 6);
-    this.palmFrondGeo = new THREE.ConeGeometry(2.6, 2.2, 6);
     this.sakuraGeo = new THREE.DodecahedronGeometry(2.9, 1);
-    this.rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    this.cableGeo = new THREE.CylinderGeometry(0.08, 0.08, 1, 6);
   }
 
   public getSignMaterial(config: HighwayConfig, index: number): THREE.MeshBasicMaterial {
@@ -234,10 +325,13 @@ export class BiomeAssetPalette {
   }
 
   public setWindowGlow(intensity: number, isNight: boolean): void {
-    this.buildingMat.emissiveIntensity = intensity * (isNight ? 1.45 : 0.25);
+    for (const bm of this.buildingMats) {
+      bm.emissiveIntensity = intensity * (isNight ? 1.48 : 0.22);
+    }
     this.lampGlowMat.emissiveIntensity = isNight ? 3.8 : 0.18;
+    this.lampPoolMat.opacity = isNight ? 0.42 : 0.0;
     for (const bm of this.billboardMats) {
-      const m = isNight ? 1.45 : 0.95;
+      const m = isNight ? 1.48 : 0.95;
       bm.color.setRGB(m, m, m);
     }
   }
@@ -245,19 +339,19 @@ export class BiomeAssetPalette {
   public dispose(): void {
     this.localTextures.forEach((t) => t.dispose());
     const mats = [
-      this.concreteMat, this.darkSteelMat, this.lampGlowMat, this.tunnelLightMat,
-      this.tunnelWallMat, this.buildingMat, this.desertBuildingMat, this.buildingRoofMat,
-      this.bridgeRedMat, this.pineLeafMat, this.snowPineMat, this.snowCapMat, this.snowGroundMat,
-      this.greenHillMat, this.desertSandMat, this.desertMesaMat, this.palmLeafMat,
-      this.sakuraLeafMat, this.trunkMat, this.rockMat, this.snowRockMat, this.pillarMat,
-      this.tollRoofMat, this.signBackMat, this.speedBreakerMat, this.jumpRampMat,
-      this.jumpRampSideMat, this.finishBannerMat, ...this.billboardMats,
+      this.concreteMat, this.darkSteelMat, this.lampGlowMat, this.lampPoolMat, this.tunnelLightMat,
+      this.tunnelWallMat, ...this.buildingMats, this.desertBuildingMat, this.buildingRoofMat,
+      this.antennaLightMat, this.bridgeRedMat, this.cableMat, this.pineLeafMat, this.snowPineMat,
+      this.snowCapMat, this.mountainVertexMat, this.greenGroundMat, this.snowGroundMat,
+      this.desertGroundMat, this.palmLeafMat, this.sakuraLeafMat, this.trunkMat,
+      this.pillarMat, this.tollRoofMat, this.signBackMat, this.speedCamMat,
+      this.speedBreakerMat, this.jumpRampMat, this.jumpRampSideMat, this.finishBannerMat, ...this.billboardMats,
     ];
     mats.forEach((m) => m.dispose());
     [
-      this.poleGeo, this.armGeo, this.lampHeadGeo, this.pillarGeo, this.boxGeo,
-      this.pineGeo, this.pineTopGeo, this.mountainGeo, this.mountainCapGeo,
-      this.mesaGeo, this.trunkGeo, this.palmTrunkGeo, this.palmFrondGeo, this.sakuraGeo, this.rockGeo,
+      this.poleGeo, this.armGeo, this.lampHeadGeo, this.lampPoolGeo, this.pillarGeo, this.boxGeo,
+      this.pineGeo, this.pineTierGeo, this.pineTopGeo, this.greenMtnGeo, this.snowMtnGeo,
+      this.desertMtnGeo, this.trunkGeo, this.palmTrunkGeo, this.sakuraGeo, this.cableGeo,
     ].forEach((g) => g.dispose());
   }
 }
@@ -294,7 +388,7 @@ export function populateChunkProps(
     }
   }
 
-  // 2) Streetlamps along road edges
+  // 2) Streetlamps + glowing night road light pools!
   if (!inTunnel) {
     const lampCount = config.biome === 'mountain_green' || config.biome === 'snow_alpine' ? 1 : 2;
     for (let li = 0; li < lampCount; li++) {
@@ -311,6 +405,11 @@ export function populateChunkProps(
         lamp.add(pole, arm, head);
         placeAtFrame(lamp, f, side * (halfWidth + 0.45), 0);
         group.add(lamp);
+
+        // Glowing pool on asphalt beneath streetlamp (visible at night/sunset)
+        const pool = new THREE.Mesh(palette.lampPoolGeo, palette.lampPoolMat);
+        placeAtFrame(pool, f, side * (halfWidth - 2.6), 0.045);
+        group.add(pool);
       }
     }
   }
@@ -344,6 +443,23 @@ export function populateChunkProps(
     group.add(gantry);
   }
 
+  // 3b) Highway Speed Camera Trap Gantry (every 15 chunks — flashes when you speed past!)
+  if (!inTunnel && chunkIndex >= 10 && chunkIndex % 15 === 0) {
+    const pole = new THREE.Group();
+    const post = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+    post.scale.set(0.32, 6.2, 0.32);
+    post.position.y = 3.1;
+    const camBox = new THREE.Mesh(palette.boxGeo, palette.speedCamMat);
+    camBox.scale.set(0.95, 0.62, 0.72);
+    camBox.position.set(-1.1, 5.9, 0);
+    const arm = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+    arm.scale.set(1.4, 0.22, 0.22);
+    arm.position.set(-0.55, 5.9, 0);
+    pole.add(post, arm, camBox);
+    placeAtFrame(pole, mid, halfWidth + 0.5, 0);
+    group.add(pole);
+  }
+
   // 4) Iconic Toll Plaza canopy on Shuto
   if (config.id === 'shuto' && !inTunnel && chunkIndex > 2 && chunkIndex % 16 === 0) {
     const toll = new THREE.Group();
@@ -364,7 +480,7 @@ export function populateChunkProps(
     group.add(toll);
   }
 
-  // 5) Biome-specific roadside realistic architecture, mountains, greenery, snow & desert!
+  // 5) Biome-specific realistic scenery
   if (config.biome === 'city') {
     const bCount = Math.max(3, Math.round((config.id === 'shuto' ? 7 : 6) * propDensity));
     for (let bi = 0; bi < bCount; bi++) {
@@ -375,23 +491,34 @@ export function populateChunkProps(
       const lateral = side * (halfWidth + 13 + r1 * 30);
       const bw = 11 + r2 * 16;
       const bd = 12 + r3 * 16;
-      const bh = 28 + r1 * 80;
+      const bh = 28 + r1 * 82;
       const f = frames[Math.min(frames.length - 1, Math.floor((bi / bCount) * frames.length))];
+      const mat = palette.buildingMats[Math.floor(r2 * palette.buildingMats.length)];
 
-      const bMesh = new THREE.Mesh(palette.boxGeo, palette.buildingMat);
+      const bMesh = new THREE.Mesh(palette.boxGeo, mat);
       bMesh.scale.set(bw, bh, bd);
       bMesh.position.copy(f.position).addScaledVector(f.right, lateral);
       bMesh.position.y = bh * 0.5 - 24;
       bMesh.rotation.y = f.yaw;
       group.add(bMesh);
 
-      // Rooftop penthouse / mechanical tier for realistic skyscraper silhouettes
+      // Stepped skyscraper penthouse + antenna + red aviation beacon
+      const capH = 3.2 + r3 * 5;
       const cap = new THREE.Mesh(palette.boxGeo, palette.buildingRoofMat);
-      cap.scale.set(bw * 0.58, 3.2 + r3 * 5, bd * 0.58);
-      cap.position.copy(bMesh.position);
-      cap.position.y = bh - 24 + (3.2 + r3 * 5) * 0.5;
+      cap.scale.set(bw * 0.58, capH, bd * 0.58);
+      cap.position.set(bMesh.position.x, bh - 24 + capH * 0.5, bMesh.position.z);
       cap.rotation.y = f.yaw;
       group.add(cap);
+
+      if (bh > 65) {
+        const ant = new THREE.Mesh(palette.boxGeo, palette.darkSteelMat);
+        ant.scale.set(0.35, 11, 0.35);
+        ant.position.set(bMesh.position.x, bh - 24 + capH + 5.5, bMesh.position.z);
+        const beacon = new THREE.Mesh(palette.boxGeo, palette.antennaLightMat);
+        beacon.scale.set(0.8, 0.8, 0.8);
+        beacon.position.set(bMesh.position.x, bh - 24 + capH + 11, bMesh.position.z);
+        group.add(ant, beacon);
+      }
 
       if (bi < 2 && !inTunnel && r3 > 0.32) {
         const bbMat = palette.billboardMats[Math.floor(r2 * palette.billboardMats.length)];
@@ -406,30 +533,47 @@ export function populateChunkProps(
       }
     }
   } else if (config.biome === 'coastal') {
-    if (onBridge && chunkIndex % 4 === 0) {
-      const tower = new THREE.Group();
-      const towerH = 68;
-      for (const side of [-1, 1]) {
-        const leg = new THREE.Mesh(palette.boxGeo, palette.bridgeRedMat);
-        leg.scale.set(2.4, towerH, 3.6);
-        leg.position.set(side * (halfWidth + 2.2), towerH * 0.5 - 12, 0);
-        tower.add(leg);
+    if (onBridge) {
+      // Grand Suspension Bridge Towers + Vertical Hanger Cables!
+      if (chunkIndex % 4 === 0) {
+        const tower = new THREE.Group();
+        const towerH = 68;
+        for (const side of [-1, 1]) {
+          const leg = new THREE.Mesh(palette.boxGeo, palette.bridgeRedMat);
+          leg.scale.set(2.4, towerH, 3.6);
+          leg.position.set(side * (halfWidth + 2.2), towerH * 0.5 - 12, 0);
+          tower.add(leg);
+        }
+        const crossTop = new THREE.Mesh(palette.boxGeo, palette.bridgeRedMat);
+        crossTop.scale.set((halfWidth + 2.2) * 2 + 2.4, 3.0, 2.8);
+        crossTop.position.set(0, towerH - 18, 0);
+        const crossMid = new THREE.Mesh(palette.boxGeo, palette.bridgeRedMat);
+        crossMid.scale.set((halfWidth + 2.2) * 2 + 2.0, 2.2, 2.4);
+        crossMid.position.set(0, 22, 0);
+        const beacon = new THREE.Mesh(palette.boxGeo, palette.antennaLightMat);
+        beacon.scale.set(1.8, 1.8, 1.8);
+        beacon.position.set(0, towerH - 11, 0);
+        tower.add(crossTop, crossMid, beacon);
+        placeAtFrame(tower, mid, 0, 0);
+        group.add(tower);
       }
-      const crossTop = new THREE.Mesh(palette.boxGeo, palette.bridgeRedMat);
-      crossTop.scale.set((halfWidth + 2.2) * 2 + 2.4, 3.0, 2.8);
-      crossTop.position.set(0, towerH - 18, 0);
-      const crossMid = new THREE.Mesh(palette.boxGeo, palette.bridgeRedMat);
-      crossMid.scale.set((halfWidth + 2.2) * 2 + 2.0, 2.2, 2.4);
-      crossMid.position.set(0, 22, 0);
-      const beacon = new THREE.Mesh(palette.boxGeo, palette.lampGlowMat);
-      beacon.scale.set(2.2, 2.2, 2.2);
-      beacon.position.set(0, towerH - 11, 0);
-      tower.add(crossTop, crossMid, beacon);
-      placeAtFrame(tower, mid, 0, 0);
-      group.add(tower);
+
+      // Vertical suspension cables along bridge deck sides
+      const phase = ((chunkIndex % 4) + 4) % 4;
+      const sagH = 26 + Math.abs(phase - 2) * 12;
+      for (const side of [-1, 1]) {
+        const hanger = new THREE.Mesh(palette.cableGeo, palette.cableMat);
+        hanger.scale.set(1.2, sagH, 1.2);
+        placeAtFrame(hanger, mid, side * (halfWidth + 1.8), sagH * 0.5);
+        group.add(hanger);
+
+        const mainCab = new THREE.Mesh(palette.boxGeo, palette.cableMat);
+        mainCab.scale.set(0.32, 0.32, 52);
+        placeAtFrame(mainCab, mid, side * (halfWidth + 1.8), sagH);
+        group.add(mainCab);
+      }
     }
 
-    // Coastal skyline buildings on one side and harbor cranes on the other
     if (!onBridge && chunkIndex % 2 === 0 && propDensity > 0.3) {
       const side = chunkIndex % 4 === 0 ? -1 : 1;
       const r = hash(chunkIndex * 11.7);
@@ -447,8 +591,9 @@ export function populateChunkProps(
       crane.rotation.y = mid.yaw;
       group.add(crane);
 
-      const towerH = 32 + r * 48;
-      const tower = new THREE.Mesh(palette.boxGeo, palette.buildingMat);
+      const towerH = 34 + r * 52;
+      const mat = palette.buildingMats[Math.floor(r * palette.buildingMats.length)];
+      const tower = new THREE.Mesh(palette.boxGeo, mat);
       tower.scale.set(18, towerH, 20);
       tower.position.copy(mid.position).addScaledVector(mid.right, -side * (halfWidth + 48 + r * 25));
       tower.position.y = towerH * 0.5 - 6;
@@ -456,7 +601,6 @@ export function populateChunkProps(
       group.add(tower);
     }
   } else if (config.biome === 'mountain_green') {
-    // Lush green mountains & dense cedar/cherry blossom forest on BOTH sides of highway!
     const treeCount = Math.max(6, Math.round(14 * propDensity));
     for (let ti = 0; ti < treeCount; ti++) {
       const r1 = hash(chunkIndex * 13.7 + ti * 3.1);
@@ -477,31 +621,33 @@ export function populateChunkProps(
         crown.scale.setScalar(0.85 + r1 * 0.55);
         tree.add(crown);
       } else {
-        const pine = new THREE.Mesh(palette.pineGeo, palette.pineLeafMat);
-        pine.position.y = 5.4;
-        pine.scale.setScalar(0.85 + r1 * 0.65);
-        tree.add(pine);
+        // Multi-tiered realistic cedar pine tree
+        const t1 = new THREE.Mesh(palette.pineGeo, palette.pineLeafMat);
+        t1.position.y = 4.2;
+        const t2 = new THREE.Mesh(palette.pineTierGeo, palette.pineLeafMat);
+        t2.position.y = 6.2;
+        const t3 = new THREE.Mesh(palette.pineTopGeo, palette.pineLeafMat);
+        t3.position.y = 8.0;
+        tree.add(t1, t2, t3);
+        tree.scale.setScalar(0.75 + r1 * 0.55);
       }
-
       tree.position.copy(f.position).addScaledVector(f.right, side * dist);
       tree.position.y -= 0.9;
       group.add(tree);
     }
 
-    // Majestic green mountain peaks flanking both sides of the road
     for (const side of [-1, 1]) {
       const r = hash(chunkIndex * 19.3 + side * 7.7);
-      const mtn = new THREE.Mesh(palette.mountainGeo, palette.greenHillMat);
-      const scaleXZ = 0.85 + r * 0.9;
-      const scaleY = 0.65 + r * 1.1;
-      mtn.scale.set(scaleXZ, scaleY, scaleXZ * 1.15);
+      const mtn = new THREE.Mesh(palette.greenMtnGeo, palette.mountainVertexMat);
+      const scaleXZ = 0.85 + r * 0.95;
+      const scaleY = 0.72 + r * 1.15;
+      mtn.scale.set(scaleXZ, scaleY, scaleXZ * 1.18);
       mtn.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 56 + r * 36));
-      mtn.position.y += scaleY * 22 - 22;
-      mtn.rotation.y = r * Math.PI;
+      mtn.position.y += scaleY * 26 - 24;
+      mtn.rotation.y = r * Math.PI * 2;
       group.add(mtn);
     }
   } else if (config.biome === 'snow_alpine') {
-    // Snow-capped majestic mountain peaks + frosted pines + rocky snow cliffs!
     const treeCount = Math.max(6, Math.round(13 * propDensity));
     for (let ti = 0; ti < treeCount; ti++) {
       const r1 = hash(chunkIndex * 15.1 + ti * 3.7);
@@ -512,36 +658,31 @@ export function populateChunkProps(
       const tree = new THREE.Group();
       const trunk = new THREE.Mesh(palette.trunkGeo, palette.trunkMat);
       trunk.position.y = 1.6;
-      const lower = new THREE.Mesh(palette.pineGeo, palette.snowPineMat);
-      lower.position.y = 5.0;
+      const t1 = new THREE.Mesh(palette.pineGeo, palette.snowPineMat);
+      t1.position.y = 4.2;
+      const t2 = new THREE.Mesh(palette.pineTierGeo, palette.snowPineMat);
+      t2.position.y = 6.2;
       const snowTop = new THREE.Mesh(palette.pineTopGeo, palette.snowCapMat);
-      snowTop.position.y = 6.9;
-      tree.add(trunk, lower, snowTop);
-      tree.scale.setScalar(0.85 + r1 * 0.55);
-
+      snowTop.position.y = 7.9;
+      tree.add(trunk, t1, t2, snowTop);
+      tree.scale.setScalar(0.8 + r1 * 0.55);
       tree.position.copy(f.position).addScaledVector(f.right, side * dist);
       tree.position.y -= 0.8;
       group.add(tree);
     }
 
-    // Tall snow-capped alpine peaks flanking BOTH sides of the highway!
     for (const side of [-1, 1]) {
       const r = hash(chunkIndex * 23.1 + side * 9.3);
-      const peak = new THREE.Group();
-      const base = new THREE.Mesh(palette.mountainGeo, palette.snowRockMat);
-      const cap = new THREE.Mesh(palette.mountainCapGeo, palette.snowCapMat);
-      cap.position.y = 22.8;
-      peak.add(base, cap);
-      const sXZ = 0.9 + r * 0.85;
+      const peak = new THREE.Mesh(palette.snowMtnGeo, palette.mountainVertexMat);
+      const sXZ = 0.92 + r * 0.85;
       const sY = 0.95 + r * 1.15;
-      peak.scale.set(sXZ, sY, sXZ * 1.1);
+      peak.scale.set(sXZ, sY, sXZ * 1.12);
       peak.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 52 + r * 30));
-      peak.position.y += sY * 26 - 24;
+      peak.position.y += sY * 29 - 24;
       peak.rotation.y = r * Math.PI * 2;
       group.add(peak);
     }
   } else if (config.biome === 'desert') {
-    // Hot sunlit desert: realistic multi-frond palm trees, terracotta flat-top canyon mesas, and modern desert city towers!
     const palmCount = Math.max(3, Math.round(7 * propDensity));
     for (let pi = 0; pi < palmCount; pi++) {
       const r = hash(chunkIndex * 11.9 + pi * 6.3);
@@ -551,14 +692,13 @@ export function populateChunkProps(
       const trunk = new THREE.Mesh(palette.palmTrunkGeo, palette.trunkMat);
       trunk.position.y = 4.6;
       palm.add(trunk);
-      // 6 drooping radial palm fronds for a realistic silhouette
       for (let fi = 0; fi < 6; fi++) {
         const ang = (fi / 6) * Math.PI * 2 + r;
         const frond = new THREE.Mesh(palette.boxGeo, palette.palmLeafMat);
-        frond.scale.set(0.65, 0.08, 3.6);
-        frond.position.set(Math.sin(ang) * 1.55, 8.95, Math.cos(ang) * 1.55);
+        frond.scale.set(0.65, 0.08, 3.8);
+        frond.position.set(Math.sin(ang) * 1.65, 8.95, Math.cos(ang) * 1.65);
         frond.rotation.y = ang;
-        frond.rotation.x = 0.42;
+        frond.rotation.x = 0.44;
         palm.add(frond);
       }
       palm.position.copy(f.position).addScaledVector(f.right, side * (halfWidth + 5.5 + r * 10));
@@ -566,19 +706,17 @@ export function populateChunkProps(
       group.add(palm);
     }
 
-    // Terracotta canyon mesas on sides
     for (const side of [-1, 1]) {
       const r = hash(chunkIndex * 27.7 + side * 4.1);
-      if (r > 0.35) {
-        const mesa = new THREE.Mesh(palette.mesaGeo, palette.desertMesaMat);
-        mesa.scale.set(0.8 + r * 1.3, 0.8 + r * 1.4, 0.9 + r * 1.2);
-        mesa.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 48 + r * 35));
-        mesa.position.y += 8 * r - 6;
-        mesa.rotation.y = r * Math.PI;
+      if (r > 0.32) {
+        const mesa = new THREE.Mesh(palette.desertMtnGeo, palette.mountainVertexMat);
+        mesa.scale.set(0.85 + r * 1.25, 0.85 + r * 1.2, 0.9 + r * 1.15);
+        mesa.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 50 + r * 35));
+        mesa.position.y += 14 * r - 12;
+        mesa.rotation.y = r * Math.PI * 2;
         group.add(mesa);
       } else {
-        // Desert resort city tower
-        const bh = 26 + r * 62;
+        const bh = 28 + r * 66;
         const b = new THREE.Mesh(palette.boxGeo, palette.desertBuildingMat);
         b.scale.set(16, bh, 18);
         b.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 28 + r * 18));

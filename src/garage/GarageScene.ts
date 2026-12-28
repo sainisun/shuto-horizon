@@ -120,6 +120,22 @@ export class GarageScene {
     });
   }
 
+  public setBackdrop(mode: 'studio' | 'rooftop' | 'daylight'): void {
+    if (mode === 'daylight') {
+      this.scene.background = new THREE.Color('#8ec5f0');
+      this.scene.fog = new THREE.FogExp2('#c2dcf2', 0.018);
+      this.lightRingMat.color.set('#ffffff');
+    } else if (mode === 'rooftop') {
+      this.scene.background = new THREE.Color('#1c1f3b');
+      this.scene.fog = new THREE.FogExp2('#4b2b3d', 0.022);
+      this.lightRingMat.color.set('#ff8f40');
+    } else {
+      this.scene.background = new THREE.Color('#090d14');
+      this.scene.fog = new THREE.FogExp2('#090d14', 0.028);
+      this.lightRingMat.color.setRGB(1.4, 1.8, 2.2);
+    }
+  }
+
   public activate(camera: THREE.PerspectiveCamera, envTexture: THREE.Texture | null): void {
     this.scene.environment = envTexture;
     this.autoRotate = true;

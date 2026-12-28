@@ -3,7 +3,7 @@ import type { HighwayConfig } from '../types';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
 import type { SplineRoad } from '../world/SplineRoad';
 
-export type TrafficKind = 'truck' | 'suv' | 'sedan' | 'bus';
+export type TrafficKind = 'truck' | 'suv' | 'sedan' | 'bus' | 'police' | 'ambulance' | 'bike';
 
 export interface TrafficVehicle {
   id: number;
@@ -12,6 +12,8 @@ export interface TrafficVehicle {
   brakeMat: THREE.MeshStandardMaterial;
   leftSignalMat: THREE.MeshBasicMaterial;
   rightSignalMat: THREE.MeshBasicMaterial;
+  sirenRedMat?: THREE.MeshBasicMaterial;
+  sirenBlueMat?: THREE.MeshBasicMaterial;
   s: number;
   lateral: number;
   targetLane: number;
@@ -29,38 +31,13 @@ export interface TrafficVehicle {
 }
 
 const KIND_SPECS: Record<TrafficKind, { l: number; w: number; h: number; speedMin: number; speedMax: number; colors: string[] }> = {
-  sedan: {
-    l: 4.7,
-    w: 1.88,
-    h: 1.44,
-    speedMin: 82 / 3.6,
-    speedMax: 118 / 3.6,
-    colors: ['#eef2f6', '#1e242e', '#b82528', '#1a569e', '#34495e', '#d6d9df', '#2c6b4f'],
-  },
-  suv: {
-    l: 4.95,
-    w: 2.0,
-    h: 1.86,
-    speedMin: 78 / 3.6,
-    speedMax: 108 / 3.6,
-    colors: ['#f2f4f7', '#262b33', '#495a4b', '#8d96a2', '#324861'],
-  },
-  truck: {
-    l: 7.4,
-    w: 2.28,
-    h: 3.05,
-    speedMin: 66 / 3.6,
-    speedMax: 90 / 3.6,
-    colors: ['#f0f2f5', '#2a5a96', '#d9532b', '#e5a428'],
-  },
-  bus: {
-    l: 10.6,
-    w: 2.52,
-    h: 3.22,
-    speedMin: 66 / 3.6,
-    speedMax: 88 / 3.6,
-    colors: ['#edf1f5', '#1d5e96', '#cc4a28'],
-  },
+  sedan: { l: 4.7, w: 1.88, h: 1.44, speedMin: 82 / 3.6, speedMax: 118 / 3.6, colors: ['#eef2f6', '#1e242e', '#b82528', '#1a569e', '#34495e', '#d6d9df', '#2c6b4f'] },
+  suv: { l: 4.95, w: 2.0, h: 1.86, speedMin: 78 / 3.6, speedMax: 108 / 3.6, colors: ['#f2f4f7', '#262b33', '#495a4b', '#8d96a2', '#324861'] },
+  truck: { l: 7.4, w: 2.28, h: 3.05, speedMin: 66 / 3.6, speedMax: 90 / 3.6, colors: ['#f0f2f5', '#2a5a96', '#d9532b', '#e5a428'] },
+  bus: { l: 10.6, w: 2.52, h: 3.22, speedMin: 66 / 3.6, speedMax: 88 / 3.6, colors: ['#edf1f5', '#1d5e96', '#cc4a28'] },
+  police: { l: 4.85, w: 1.92, h: 1.52, speedMin: 95 / 3.6, speedMax: 132 / 3.6, colors: ['#111827'] },
+  ambulance: { l: 5.8, w: 2.15, h: 2.45, speedMin: 88 / 3.6, speedMax: 120 / 3.6, colors: ['#f8fafc'] },
+  bike: { l: 2.15, w: 0.85, h: 1.35, speedMin: 110 / 3.6, speedMax: 148 / 3.6, colors: ['#ef4444', '#22c55e', '#3b82f6', '#f59e0b'] },
 };
 
 /**
@@ -105,7 +82,7 @@ export class TrafficManager {
     this.wheelGeo.rotateZ(Math.PI / 2);
     this.rimGeo.rotateZ(Math.PI / 2);
 
-    const kinds: TrafficKind[] = ['sedan', 'sedan', 'suv', 'sedan', 'truck', 'suv', 'bus'];
+    const kinds: TrafficKind[] = ['sedan', 'police', 'suv', 'bike', 'truck', 'ambulance', 'sedan', 'bike', 'bus'];
     for (let i = 0; i < this.maxPoolSize; i++) {
       const kind = kinds[i % kinds.length];
       const v = this.createVehicle(i, kind);
@@ -273,6 +250,54 @@ export class TrafficManager {
       const chassis = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.72, 0.24, spec.l * 0.94), this.darkTrimMat);
       chassis.position.set(0, 0.48, 0);
       group.add(cab, windshield, grille, cargoBox, stripe, rearBar, chassis);
+    }
+    let sirenRedMat: THREE.MeshBasicMaterial | undefined;
+    let sirenBlueMat: THREE.MeshBasicMaterial | undefined;
+
+    if (kind === 'police') {
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(spec.w, 0.56, spec.l), bodyMat);
+      lower.position.set(0, 0.54, 0);
+      lower.castShadow = true;
+      const whiteDoor = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.03, 0.44, 1.9), cargoMat);
+      whiteDoor.position.set(0, 0.54, 0);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.82, 0.48, 2.2), this.glassMat);
+      cabin.position.set(0, 1.06, 0.14);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.78, 0.08, 1.55), cargoMat);
+      roof.position.set(0, 1.32, 0.14);
+      sirenRedMat = new THREE.MeshBasicMaterial({ color: '#ff2222' });
+      sirenBlueMat = new THREE.MeshBasicMaterial({ color: '#2288ff' });
+      const barL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, 0.24), sirenRedMat);
+      barL.position.set(-0.32, 1.44, 0.08);
+      const barR = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, 0.24), sirenBlueMat);
+      barR.position.set(0.32, 1.44, 0.08);
+      group.add(lower, whiteDoor, cabin, roof, barL, barR);
+    } else if (kind === 'ambulance') {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.94, 1.65, 1.6), cargoMat);
+      cab.position.set(0, 1.15, -spec.l * 0.34);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(spec.w, 1.95, 3.8), cargoMat);
+      box.position.set(0, 1.42, spec.l * 0.14);
+      box.castShadow = true;
+      const redStripe = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.04, 0.22, 3.82), new THREE.MeshBasicMaterial({ color: '#ef4444' }));
+      redStripe.position.set(0, 1.15, spec.l * 0.14);
+      sirenRedMat = new THREE.MeshBasicMaterial({ color: '#ff2222' });
+      sirenBlueMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+      const sL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, 0.28), sirenRedMat);
+      sL.position.set(-0.48, 2.48, -0.5);
+      const sR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, 0.28), sirenBlueMat);
+      sR.position.set(0.48, 2.48, -0.5);
+      group.add(cab, box, redStripe, sL, sR);
+    } else if (kind === 'bike') {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 1.65), bodyMat);
+      frame.position.set(0, 0.68, 0);
+      const fairing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.48, 0.68), bodyMat);
+      fairing.position.set(0, 0.86, -0.58);
+      fairing.rotation.x = 0.24;
+      const rider = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.66, 0.42), this.darkTrimMat);
+      rider.position.set(0, 1.24, 0.12);
+      rider.rotation.x = 0.28;
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), cargoMat);
+      helmet.position.set(0, 1.62, -0.05);
+      group.add(frame, fairing, rider, helmet);
     } else {
       // Realistic Express Highway Coach Bus
       const hull = new THREE.Mesh(new THREE.BoxGeometry(spec.w, 2.68, spec.l), bodyMat);
@@ -285,13 +310,13 @@ export class TrafficManager {
       group.add(hull, winBand, ac);
     }
 
-    // Wheels with bright metallic rim hubs
+    // Wheels (1 center pair for bike, dual side pairs for 4-wheel vehicles!)
     const wheelOffsets = kind === 'truck' || kind === 'bus' ? [-spec.l * 0.34, spec.l * 0.26] : [-spec.l * 0.31, spec.l * 0.31];
-    const wheelX = spec.w * 0.48;
-    for (const sx of [-1, 1]) {
+    const wheelXs = kind === 'bike' ? [0] : [-spec.w * 0.48, spec.w * 0.48];
+    for (const wx of wheelXs) {
       for (const wz of wheelOffsets) {
         const w = new THREE.Mesh(this.wheelGeo, this.tireMat);
-        w.position.set(sx * wheelX, 0.35, wz);
+        w.position.set(wx, 0.35, wz);
         const r = new THREE.Mesh(this.rimGeo, this.rimMat);
         r.position.copy(w.position);
         group.add(w, r);
@@ -299,18 +324,25 @@ export class TrafficManager {
     }
 
     // Headlights, Taillights, License plates & Turn signals
-    const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.16), this.plateMat);
-    rearPlate.position.set(0, 0.58, spec.l * 0.5 + 0.035);
-    group.add(rearPlate);
+    if (kind !== 'bike') {
+      const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.16), this.plateMat);
+      rearPlate.position.set(0, 0.58, spec.l * 0.5 + 0.035);
+      group.add(rearPlate);
+    }
 
-    for (const side of [-1, 1]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.16, 0.10), this.headlightMat);
-      hl.position.set(side * (spec.w * 0.35), 0.68, -spec.l * 0.5 - 0.03);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.15, 0.10), brakeMat);
-      tl.position.set(side * (spec.w * 0.33), 0.72, spec.l * 0.5 + 0.03);
-      const sig = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.11), side < 0 ? leftSignalMat : rightSignalMat);
-      sig.position.set(side * (spec.w * 0.46), 0.72, spec.l * 0.5 + 0.035);
-      group.add(hl, tl, sig);
+    const lightXs = kind === 'bike' ? [0] : [-1, 1];
+    for (const side of lightXs) {
+      const lx = kind === 'bike' ? 0 : side * (spec.w * 0.35);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(kind === 'bike' ? 0.22 : 0.40, 0.16, 0.10), this.headlightMat);
+      hl.position.set(lx, 0.68, -spec.l * 0.5 - 0.03);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(kind === 'bike' ? 0.22 : 0.44, 0.15, 0.10), brakeMat);
+      tl.position.set(lx, 0.72, spec.l * 0.5 + 0.03);
+      group.add(hl, tl);
+      if (kind !== 'bike') {
+        const sig = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.11), side < 0 ? leftSignalMat : rightSignalMat);
+        sig.position.set(side * (spec.w * 0.46), 0.72, spec.l * 0.5 + 0.035);
+        group.add(sig);
+      }
     }
 
     return {
@@ -320,6 +352,8 @@ export class TrafficManager {
       brakeMat,
       leftSignalMat,
       rightSignalMat,
+      sirenRedMat,
+      sirenBlueMat,
       s: 0,
       lateral: 0,
       targetLane: 0,
@@ -400,6 +434,11 @@ export class TrafficManager {
       v.brakeMat.emissiveIntensity = v.braking ? 5.2 : isNight ? 2.4 : 0.9;
       v.leftSignalMat.color.set(v.signalDir === -1 && blinkOn ? '#ffaa00' : '#3a2200');
       v.rightSignalMat.color.set(v.signalDir === 1 && blinkOn ? '#ffaa00' : '#3a2200');
+      if (v.sirenRedMat && v.sirenBlueMat) {
+        const fast = Math.sin(this.blinkPhase * 3.8) > 0;
+        v.sirenRedMat.color.set(fast ? '#ff2020' : '#400808');
+        v.sirenBlueMat.color.set(fast ? '#081840' : '#22aaff');
+      }
 
       spline.sampleAt(v.s, this.tmpFrame);
       this.tmpPos.copy(this.tmpFrame.position).addScaledVector(this.tmpFrame.right, v.lateral);
@@ -409,6 +448,26 @@ export class TrafficManager {
       v.group.quaternion.setFromRotationMatrix(this.tmpBasis);
       if (v.isOncoming) v.group.quaternion.multiply(this.tmpFlipQuat);
     }
+  }
+
+  public yieldToHorn(playerS: number, playerLat: number, spline: SplineRoad): number {
+    const oncomingCount = this.getOncomingLaneCount();
+    let moved = 0;
+    for (const v of this.pool) {
+      if (!v.active || v.isOncoming) continue;
+      const ds = v.s - playerS;
+      if (ds > 4 && ds < 68 && Math.abs(v.lateral - playerLat) < 2.6) {
+        const dir = v.targetLane < this.config.lanes - 1 ? 1 : -1;
+        const cand = v.targetLane + dir;
+        if (cand >= oncomingCount && cand < this.config.lanes) {
+          v.targetLane = cand;
+          v.signalDir = dir > 0 ? 1 : -1;
+          moved++;
+          void spline;
+        }
+      }
+    }
+    return moved;
   }
 
   public getClosestPassingDistance(player: VehiclePhysics): number {

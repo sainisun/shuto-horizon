@@ -22,6 +22,8 @@ export class EnvironmentLoader {
         uSunDir: { value: new THREE.Vector3(0.4, 0.3, -0.8).normalize() },
         uSunColor: { value: new THREE.Color('#ffb36b') },
         uIsNight: { value: 1.0 },
+        uCloudCover: { value: 0.45 },
+        uTime: { value: 0.0 },
       },
       vertexShader: `
         varying vec3 vWorldDir;
@@ -37,36 +39,80 @@ export class EnvironmentLoader {
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform float uIsNight;
+        uniform float uCloudCover;
+        uniform float uTime;
         varying vec3 vWorldDir;
 
         float hash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
         }
 
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p = rot * p * 2.05;
+            a *= 0.5;
+          }
+          return v;
+        }
+
         void main() {
           vec3 dir = normalize(vWorldDir);
           float h = clamp(dir.y, 0.0, 1.0);
-          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.52));
+          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.55));
 
-          // Sun / Moon disc and atmospheric scattering halo
+          // Sun / Moon disc + atmospheric Rayleigh halo + subtle lens glare
           float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float glow = pow(sunDot, mix(14.0, 48.0, uIsNight)) * mix(0.65, 0.25, uIsNight);
-          float disc = smoothstep(0.9965, 0.9992, sunDot) * mix(1.8, 0.7, uIsNight);
-          col += uSunColor * (glow + disc);
+          float glow = pow(sunDot, mix(10.0, 44.0, uIsNight)) * mix(0.75, 0.25, uIsNight);
+          float wideGlow = pow(sunDot, 3.0) * mix(0.26, 0.05, uIsNight);
+          float disc = smoothstep(0.9962, 0.9992, sunDot) * mix(2.2, 0.75, uIsNight);
+          col += uSunColor * (glow + wideGlow + disc);
 
-          // Subtle stars at night
+          // Moving layered volumetric-feel FBM clouds
+          if (dir.y > 0.025 && uCloudCover > 0.01) {
+            vec2 cuv = (dir.xz / (dir.y + 0.18)) * 1.45 + vec2(uTime * 0.012, uTime * 0.005);
+            float n = fbm(cuv);
+            float n2 = fbm(cuv * 2.1 - vec2(uTime * 0.008, 0.0));
+            float cloud = smoothstep(0.46 - uCloudCover * 0.18, 0.82, n * 0.72 + n2 * 0.28);
+            float horizonFade = smoothstep(0.025, 0.24, dir.y);
+            vec3 cloudLight = mix(vec3(0.96, 0.97, 1.0), uSunColor, 0.35 + pow(sunDot, 4.0) * 0.5);
+            vec3 cloudDark = mix(vec3(0.42, 0.48, 0.58), uTopColor * 0.65, 0.55);
+            if (uIsNight > 0.5) {
+              cloudLight = vec3(0.18, 0.23, 0.34) + uSunColor * pow(sunDot, 6.0) * 0.25;
+              cloudDark = vec3(0.05, 0.08, 0.14);
+            }
+            vec3 cloudCol = mix(cloudDark, cloudLight, smoothstep(0.25, 0.85, n2 + pow(sunDot, 3.0) * 0.35));
+            col = mix(col, cloudCol, cloud * horizonFade * mix(0.82, 0.48, uIsNight));
+          }
+
+          // Twinkling stars at night
           if (uIsNight > 0.5 && dir.y > 0.08) {
-            vec2 starUv = floor(dir.xz / (dir.y + 0.15) * 180.0);
+            vec2 starUv = floor(dir.xz / (dir.y + 0.15) * 190.0);
             float s = hash(starUv);
-            if (s > 0.9945) {
-              col += vec3(0.75, 0.85, 1.0) * smoothstep(0.08, 0.5, dir.y) * (s - 0.9945) * 180.0 * uIsNight;
+            if (s > 0.9942) {
+              float tw = 0.75 + 0.25 * sin(uTime * 3.0 + s * 400.0);
+              col += vec3(0.75, 0.86, 1.0) * smoothstep(0.08, 0.5, dir.y) * (s - 0.9942) * 190.0 * tw * uIsNight;
             }
           }
 
-          // Subtle horizon city bounce glow at night
+          // Warm horizon city bounce glow at night
           if (uIsNight > 0.5) {
-            float band = exp(-abs(dir.y) * 9.0);
-            col += vec3(0.18, 0.10, 0.07) * band * uIsNight;
+            float band = exp(-abs(dir.y) * 9.5);
+            col += vec3(0.20, 0.11, 0.08) * band * uIsNight;
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -80,6 +126,10 @@ export class EnvironmentLoader {
 
   public getSkyMesh(): THREE.Mesh {
     return this.skyMesh;
+  }
+
+  public updateTime(timeSec: number): void {
+    this.skyMaterial.uniforms.uTime.value = timeSec;
   }
 
   public applyWeather(scene: THREE.Scene, weather: WeatherConfig, envMapSize = 256): void {
@@ -96,13 +146,12 @@ export class EnvironmentLoader {
     this.skyMaterial.uniforms.uSunDir.value.copy(sunDir);
     this.skyMaterial.uniforms.uSunColor.value.set(weather.sunColor);
     this.skyMaterial.uniforms.uIsNight.value = weather.isNight ? 1.0 : 0.0;
+    this.skyMaterial.uniforms.uCloudCover.value = weather.isSnow ? 0.85 : weather.isWet ? 0.72 : weather.isHot ? 0.25 : 0.52;
 
-    // Build real-time PMREM environment map from procedural sky + softbox street light strips
     const envScene = new THREE.Scene();
     const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 24, 14), this.skyMaterial);
     envScene.add(dome);
 
-    // Overhead highway light strips for sharp automotive clearcoat reflections
     const stripGeo = new THREE.PlaneGeometry(36, 1.8);
     const stripColor = weather.isNight ? new THREE.Color('#ffbe6e').multiplyScalar(3.2) : new THREE.Color('#ffffff').multiplyScalar(2.4);
     const stripMat = new THREE.MeshBasicMaterial({ color: stripColor, side: THREE.DoubleSide });
@@ -112,10 +161,9 @@ export class EnvironmentLoader {
       strip.rotation.x = Math.PI / 2;
       envScene.add(strip);
     }
-    // Horizon city accent light strip (gives supercars gorgeous cyan/amber side reflections at night)
     if (weather.isNight) {
-      const neonMatL = new THREE.MeshBasicMaterial({ color: new THREE.Color('#42b6ff').multiplyScalar(2.0), side: THREE.DoubleSide });
-      const neonMatR = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff5540').multiplyScalar(1.8), side: THREE.DoubleSide });
+      const neonMatL = new THREE.MeshBasicMaterial({ color: new THREE.Color('#42b6ff').multiplyScalar(2.2), side: THREE.DoubleSide });
+      const neonMatR = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff5540').multiplyScalar(2.0), side: THREE.DoubleSide });
       const stripL = new THREE.Mesh(new THREE.PlaneGeometry(50, 3), neonMatL);
       stripL.position.set(-28, 3, 0);
       stripL.lookAt(0, 2, 0);
@@ -126,8 +174,7 @@ export class EnvironmentLoader {
       envScene.add(stripR);
     }
 
-    // Ground bounce plane so underside reflections are never pure pitch black
-    const groundMat = new THREE.MeshBasicMaterial({ color: weather.isNight ? '#1b2029' : '#65696e' });
+    const groundMat = new THREE.MeshBasicMaterial({ color: weather.isNight ? '#1b2029' : weather.isSnow ? '#cad8e6' : '#65696e' });
     const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 24), groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -4;
@@ -135,7 +182,6 @@ export class EnvironmentLoader {
 
     const prevRT = this.currentEnvRT;
     const rt = this.pmrem.fromScene(envScene, 0.025, 0.1, 100);
-    // Size is determined internally by PMREM, envMapSize kept for future custom HDRI resolution options
     void envMapSize;
     this.currentEnvRT = rt;
     scene.environment = rt.texture;
@@ -147,9 +193,6 @@ export class EnvironmentLoader {
     groundMat.dispose();
   }
 
-  /**
-   * Optional HDRI loader hook for user-supplied .hdr files in public/hdri/.
-   */
   public async loadHDRI(url: string, scene: THREE.Scene): Promise<boolean> {
     try {
       const tex = await this.rgbeLoader.loadAsync(url);

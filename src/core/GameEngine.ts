@@ -1,21 +1,29 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import carsJson from '../config/cars.json';
+import { ACHIEVEMENTS } from '../config/achievements';
 import { HIGHWAYS } from '../config/highways';
+import { tr } from '../config/i18n';
 import { getLevelConfig } from '../config/levels';
-import { QUALITY_LIST, QUALITY_PRESETS } from '../config/quality';
+import { QUALITY_PRESETS } from '../config/quality';
 import { WEATHER_CONFIGS, WEATHER_LIST } from '../config/weather';
 import type {
   CarId,
   CarSpec,
+  CarUpgrades,
+  CityMapId,
   GameMode,
+  GarageBackdrop,
   HighwayId,
   InputState,
+  MissionProgressResult,
   PaintSelection,
   PlayMode,
   QualityPreset,
+  SteeringMode,
   TelemetrySnapshot,
   TrafficDensity,
   WeatherMode,
@@ -25,7 +33,12 @@ import { ProceduralTextures } from '../assets/ProceduralTextures';
 import { VehicleLoader, type VehicleRig } from '../assets/VehicleLoader';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CameraRig } from '../camera/CameraRig';
+import { CityPhysics } from '../city/CityPhysics';
+import { CityTextures } from '../city/CityTextures';
+import { CityTraffic } from '../city/CityTraffic';
+import { CityWorld } from '../city/CityWorld';
 import { ParticleSystem } from '../effects/ParticleSystem';
+import { CinematicFXShader } from '../effects/PostFXShader';
 import { SkidMarks } from '../effects/SkidMarks';
 import { WeatherEffects } from '../effects/WeatherEffects';
 import { GarageScene } from '../garage/GarageScene';
@@ -38,13 +51,14 @@ import { PauseMenu } from '../ui/PauseMenu';
 import { TouchControls } from '../ui/TouchControls';
 import { HighwayStreamer } from '../world/HighwayStreamer';
 import { RivalManager } from '../world/RivalManager';
+import { CHUNK_LENGTH } from '../world/SplineRoad';
+import { TrackPickups } from '../world/TrackPickups';
 import { TrafficManager } from '../world/TrafficManager';
 
 const CARS = carsJson as unknown as CarSpec[];
 const FIXED_DT = 1 / 120;
 const START_S = 24;
 
-// Greatly reduced traffic density so high-speed supercars always have clean wide passing gaps!
 const TRAFFIC_BASE_COUNTS: Record<TrafficDensity, number> = {
   empty: 0,
   light: 4,
@@ -66,6 +80,7 @@ export class GameEngine {
   private composer: EffectComposer;
   private renderPass: RenderPass;
   private bloomPass: UnrealBloomPass;
+  private fxPass: ShaderPass;
 
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
@@ -83,12 +98,21 @@ export class GameEngine {
   private skidMarks: SkidMarks;
   private weatherEffects: WeatherEffects;
   private garageScene: GarageScene;
+  private pickups = new TrackPickups();
 
   private streamer!: HighwayStreamer;
   private traffic!: TrafficManager;
   private rivals!: RivalManager;
   private physics!: VehiclePhysics;
   private vehicleRig!: VehicleRig;
+
+  private cityTextures: CityTextures | null = null;
+  private cityWorld: CityWorld | null = null;
+  private cityTraffic: CityTraffic | null = null;
+  private cityPhysics!: CityPhysics;
+  private cityNearMissCooldown = 0;
+  private cityCamPos = new THREE.Vector3();
+  private cityCamLook = new THREE.Vector3();
 
   private hud: HUD;
   private garageUI: GarageUI;
@@ -99,16 +123,30 @@ export class GameEngine {
   private playMode: PlayMode = 'race';
   private currentLevel = 1;
   private raceFinishS = 1800;
+  private timeRemainingSec = 45;
+  private knockoutTimerSec = 15;
   private countdownTimer = 0;
+  private lastCountdownBeep = 4;
   private countdownVal = -1;
   private goBannerTimer = 0;
+  private perfectStartChecked = false;
+  private prevRank = 4;
+  private lastSpeedCamChunk = -1;
+  private whiteFlash = 0;
+  private hitStopTimer = 0;
   private headlightsOn = true;
+  private hudLookBack = false;
 
   private currentCarSpec: CarSpec;
   private currentHighwayId: HighwayId;
   private currentWeather: WeatherMode;
   private currentTrafficDensity: TrafficDensity;
   private currentQuality: QualityPreset;
+
+  // Event & alert state
+  private alertText = '';
+  private alertKind: TelemetrySnapshot['alertKind'] = 'info';
+  private alertTimer = 0;
 
   // Input state
   private keys = new Set<string>();
@@ -120,6 +158,8 @@ export class GameEngine {
     steer: 0,
     handbrake: false,
     nitro: false,
+    horn: false,
+    lookBack: false,
     shiftUpPressed: false,
     shiftDownPressed: false,
   };
@@ -136,7 +176,10 @@ export class GameEngine {
   private nearMissStreak = 0;
   private nearMissTimer = 0;
   private nearMissDecayTimer = 0;
+  private nearMissEarnedCr = 0;
   private lastNearMissBonus = 0;
+  private takedowns = 0;
+  private coinsCollected = 0;
   private jumpToastTimer = 0;
   private lastJumpToastM = 0;
   private collisionFlash = 0;
@@ -168,11 +211,7 @@ export class GameEngine {
     this.currentLevel = save.selectedLevel;
     this.playMode = save.playMode;
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
@@ -182,16 +221,14 @@ export class GameEngine {
 
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 1300);
 
+    // Cinematic Post-Processing Pipeline: Render -> Bloom -> Color Grade / Vignette / Chromatic Aberration!
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(this.driveScene, this.camera);
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.55,
-      0.48,
-      0.74
-    );
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.55, 0.48, 0.74);
+    this.fxPass = new ShaderPass(CinematicFXShader);
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.fxPass);
 
     this.sunLight = new THREE.DirectionalLight('#fff2dd', 1.8);
     this.sunLight.castShadow = true;
@@ -207,7 +244,6 @@ export class GameEngine {
 
     this.hemiLight = new THREE.HemisphereLight('#8cb8e8', '#222630', 0.9);
     this.driveScene.add(this.hemiLight);
-
     this.ambientLight = new THREE.AmbientLight('#202a3c', 0.3);
     this.driveScene.add(this.ambientLight);
 
@@ -215,26 +251,32 @@ export class GameEngine {
     this.envLoader = new EnvironmentLoader(this.renderer);
     this.driveScene.add(this.envLoader.getSkyMesh());
 
-    this.particles = new ParticleSystem(600);
+    this.particles = new ParticleSystem(680);
     this.driveScene.add(this.particles.points);
-
     this.skidMarks = new SkidMarks();
     this.driveScene.add(this.skidMarks.mesh);
+    this.driveScene.add(this.pickups.root);
 
     this.weatherEffects = new WeatherEffects(speedCanvas, 1500);
     this.driveScene.add(this.weatherEffects.rainLines);
     this.driveScene.add(this.weatherEffects.snowPoints);
 
     this.garageScene = new GarageScene(this.camera, canvas);
+    this.garageScene.setBackdrop(save.garageBackdrop);
 
     this.audio.setVolume(save.volume, save.muted);
+    this.audio.setMusicEnabled(save.musicEnabled);
     this.audio.setProfile(this.currentCarSpec.audioProfile);
 
     this.hud = new HUD(document.getElementById('hud-root')!, {
       onCycleCamera: () => this.cameraRig.cycleMode(),
+      onLookBackDown: () => { this.hudLookBack = true; },
+      onLookBackUp: () => { this.hudLookBack = false; },
+      onHorn: () => this.honkHorn(),
+      onToggleMusic: () => this.toggleMusic(),
+      onToggleLang: () => this.toggleLanguage(),
       onCycleWeather: () => this.cycleWeather(),
       onCycleTraffic: () => this.cycleTraffic(),
-      onCycleQuality: () => this.cycleQuality(),
       onToggleMute: () => this.toggleMute(),
       onToggleTransmission: () => this.toggleTransmission(),
       onGarage: () => this.enterGarage(),
@@ -244,13 +286,21 @@ export class GameEngine {
     this.garageUI = new GarageUI(document.getElementById('garage-root')!, CARS, save, {
       onSelectCar: (id) => void this.selectCar(id),
       onBuyCar: (id, price) => this.buyCar(id, price),
+      onBuyUpgrade: (id, stat) => this.buyUpgrade(id, stat),
       onSelectHighway: (id) => this.selectHighway(id),
       onSelectWeather: (w) => this.applyWeather(w),
       onSelectTraffic: (t) => this.applyTrafficDensity(t),
       onSelectLevel: (lv) => this.selectLevel(lv),
       onPaintChange: (paint) => this.applyPaint(paint),
+      onBackdropChange: (b) => this.setGarageBackdrop(b),
+      onRevEngine: () => {
+        this.audio.unlock();
+        this.audio.playGarageRev();
+      },
+      onToggleLang: () => this.toggleLanguage(),
       onInstallApp: () => void this.installApp(),
       onStartPlay: (pm) => this.startSession(pm),
+      onSteeringMode: (m) => void this.setSteeringMode(m),
     });
 
     this.pauseMenu = new PauseMenu(document.getElementById('pause-root')!, {
@@ -268,7 +318,24 @@ export class GameEngine {
         this.startSession('race');
       },
       onReturnToGarage: () => this.enterGarage(),
-      onToggleTilt: () => this.touchControls.toggleTilt(),
+      onToggleTilt: async () => {
+        const on = await this.touchControls.toggleTilt();
+        this.saveManager.update({ steeringMode: on ? 'tilt' : 'buttons' });
+        return on;
+      },
+      onSteeringMode: (m) => this.setSteeringMode(m),
+      onRecenterTilt: () => this.touchControls.recenterTilt(),
+      onToggleMusic: () => this.toggleMusic(),
+      onToggleHaptics: () => {
+        const next = !this.saveManager.get().hapticsEnabled;
+        this.saveManager.update({ hapticsEnabled: next });
+      },
+      onSensitivity: (v) => {
+        this.saveManager.update({ steerSensitivity: v });
+        this.physics.steerSensitivity = v;
+        if (this.cityPhysics) this.cityPhysics.steerSensitivity = v;
+      },
+      onToggleLang: () => this.toggleLanguage(),
       onInstallApp: () => void this.installApp(),
       onWeather: (w) => this.applyWeather(w),
       onTraffic: (t) => this.applyTrafficDensity(t),
@@ -281,20 +348,26 @@ export class GameEngine {
       onToggleMute: () => this.toggleMute(),
     });
 
-    this.touchControls = new TouchControls(document.getElementById('touch-root')!);
-
+    this.touchControls = new TouchControls(document.getElementById('touch-root')!, (mode) => {
+      this.saveManager.update({ steeringMode: mode });
+    });
     this.bindEvents();
   }
 
   public async init(): Promise<void> {
     this.setLoadingProgress(30);
-
+    const save = this.saveManager.get();
     this.physics = new VehiclePhysics(this.currentCarSpec);
-    this.physics.manualMode = this.saveManager.get().manualTransmission;
+    this.physics.manualMode = save.manualTransmission;
+    this.physics.steerSensitivity = save.steerSensitivity;
+    this.physics.setUpgrades(this.saveManager.getCarUpgrades(this.currentCarSpec.id));
+    this.cityPhysics = new CityPhysics(this.currentCarSpec);
+    this.cityPhysics.steerSensitivity = save.steerSensitivity;
+    this.syncCityUpgrades();
+    void this.touchControls.setSteeringMode(save.steeringMode);
 
     this.buildHighwayWorld(this.currentHighwayId, 1.0);
     this.setLoadingProgress(65);
-
     await this.loadCurrentCar();
     this.setLoadingProgress(88);
 
@@ -304,55 +377,28 @@ export class GameEngine {
 
     this.enterGarage();
     this.setLoadingProgress(100);
-
-    setTimeout(() => {
-      this.loadingOverlay.classList.add('hidden');
-    }, 260);
+    setTimeout(() => this.loadingOverlay.classList.add('hidden'), 260);
 
     (window as unknown as { __SHUTO_DEBUG__: unknown }).__SHUTO_DEBUG__ = {
       getMode: () => this.mode,
       getPlayMode: () => this.playMode,
-      getLevel: () => this.currentLevel,
       getCar: () => this.currentCarSpec.id,
-      getHighway: () => this.currentHighwayId,
-      getWeather: () => this.currentWeather,
-      getSpeedKmh: () => Math.round(this.physics.getSpeedKmh()),
-      getDamagePct: () => Math.round((this.vehicleRig?.damage.total ?? 0) * 100),
       getCredits: () => this.saveManager.get().credits,
-      getAirborne: () => this.physics.airborne,
-      getHeight: () => Number(this.physics.heightAboveRoad.toFixed(2)),
-      getBestJump: () => Math.round(this.physics.bestJumpDistanceM),
       getFPS: () => this.currentFps,
-      getActiveTraffic: () => this.traffic.pool.filter((v) => v.active).length,
-      getActiveRivals: () => this.rivals.racers.filter((r) => r.active).length,
-      startRace: (lv = 1) => {
-        this.currentLevel = lv;
-        this.startSession('race');
-      },
+      startRace: (lv = 1) => { this.currentLevel = lv; this.startSession('race'); },
+      startTimeAttack: () => this.startSession('time_attack'),
+      startKnockout: () => this.startSession('knockout'),
+      startTokyoCity: () => this.startSession('tokyo_city'),
+      startJaipurCity: () => this.startSession('jaipur_city'),
+      setSteeringMode: (m: SteeringMode) => void this.setSteeringMode(m),
       startFreeRoam: (hw: HighwayId, w?: WeatherMode) => {
         this.currentHighwayId = hw;
         if (w) this.currentWeather = w;
         this.startSession('freeroam');
       },
       enterGarage: () => this.enterGarage(),
-      selectCar: (id: CarId) => this.selectCar(id),
-      setWeather: (w: WeatherMode) => this.applyWeather(w),
-      setQuality: (q: QualityPreset) => this.applyQuality(q),
-      triggerJump: () => {
-        this.physics.airborne = true;
-        this.physics.verticalVel = 15;
-        this.physics.jumpStartS = this.physics.s;
-        this.physics.speedForward = 90;
-      },
-      triggerWreck: () => {
-        if (this.vehicleRig) {
-          this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', 1.0);
-          this.vehicleRig.damage.total = 1.0;
-          this.handleWrecked('High-speed head-on impact');
-        }
-      },
       finishNow: () => {
-        if (this.playMode === 'race') {
+        if (this.playMode !== 'freeroam' && !this.isCityMode()) {
           this.physics.s = this.raceFinishS + 5;
           this.handleRaceFinish();
         }
@@ -365,6 +411,114 @@ export class GameEngine {
 
   private setLoadingProgress(pct: number): void {
     this.loadingFill.style.width = `${pct}%`;
+  }
+
+  private buzz(ms: number | number[]): void {
+    if (!this.saveManager.get().hapticsEnabled || !navigator.vibrate) return;
+    try { navigator.vibrate(ms); } catch { /* ignore */ }
+  }
+
+  private showAlert(text: string, kind: TelemetrySnapshot['alertKind'] = 'info', dur = 1.6): void {
+    this.alertText = text;
+    this.alertKind = kind;
+    this.alertTimer = dur;
+  }
+
+  private isCityMode(): boolean {
+    return this.playMode === 'tokyo_city' || this.playMode === 'jaipur_city';
+  }
+
+  private async setSteeringMode(mode: SteeringMode): Promise<SteeringMode> {
+    this.saveManager.update({ steeringMode: mode });
+    return this.touchControls.setSteeringMode(mode);
+  }
+
+  private syncCityUpgrades(): void {
+    if (!this.cityPhysics) return;
+    const u = this.saveManager.getCarUpgrades(this.currentCarSpec.id);
+    this.cityPhysics.engineMult = 1 + (u.engine - 1) * 0.05;
+    this.cityPhysics.nitroCapMult = 1 + (u.nitro - 1) * 0.14;
+    this.cityPhysics.gripMult = 1 + (u.grip - 1) * 0.07;
+  }
+
+  private disposeCityWorld(): void {
+    if (this.cityWorld) {
+      this.driveScene.remove(this.cityWorld.root);
+      this.cityWorld.dispose();
+      this.cityWorld = null;
+    }
+    if (this.cityTraffic) {
+      this.driveScene.remove(this.cityTraffic.root);
+      this.cityTraffic.dispose();
+      this.cityTraffic = null;
+    }
+  }
+
+  private setHighwayVisible(visible: boolean): void {
+    if (this.streamer) this.streamer.root.visible = visible;
+    if (this.traffic) this.traffic.root.visible = visible;
+    if (this.rivals) this.rivals.root.visible = visible;
+    this.pickups.root.visible = visible;
+  }
+
+  private buildCityWorld(cityId: CityMapId): void {
+    this.disposeCityWorld();
+    if (!this.cityTextures) {
+      this.cityTextures = new CityTextures();
+    }
+    this.cityWorld = new CityWorld(cityId, this.cityTextures);
+    this.driveScene.add(this.cityWorld.root);
+
+    const densityCount =
+      this.currentTrafficDensity === 'empty' ? 0 :
+      this.currentTrafficDensity === 'light' ? 12 :
+      this.currentTrafficDensity === 'medium' ? 20 : 28;
+    this.cityTraffic = new CityTraffic(cityId, densityCount);
+    this.driveScene.add(this.cityTraffic.root);
+
+    this.cityPhysics.setSpec(this.currentCarSpec);
+    this.syncCityUpgrades();
+    // Spawn Tokyo facing up Shibuya Bazaar toward Tokyo Tower; Jaipur facing straight through Pink City Gate toward Hawa Mahal!
+    if (cityId === 'jaipur_city') {
+      this.cityPhysics.reset(-60, 148, 0);
+    } else {
+      this.cityPhysics.reset(-60, 132, 0);
+    }
+    this.cityPhysics.nitro = 1.0;
+    this.skidMarks.clear();
+
+    // Place chase camera immediately behind spawn
+    const backX = Math.sin(this.cityPhysics.yaw) * 8.5;
+    const backZ = Math.cos(this.cityPhysics.yaw) * 8.5;
+    this.cityCamPos.set(this.cityPhysics.x + backX, 3.6, this.cityPhysics.z + backZ);
+    this.cityCamLook.set(this.cityPhysics.x - backX * 1.4, 1.3, this.cityPhysics.z - backZ * 1.4);
+  }
+
+  private honkHorn(): void {
+    this.audio.unlock();
+    this.audio.playHorn();
+    if (this.isCityMode() && this.cityTraffic) {
+      if (this.cityTraffic.yieldToHorn(this.cityPhysics.x, this.cityPhysics.z) > 0) this.buzz(30);
+      return;
+    }
+    const moved = this.traffic.yieldToHorn(this.physics.s, this.physics.lateral, this.streamer.spline);
+    if (moved > 0) this.buzz(30);
+  }
+
+  private toggleMusic(): void {
+    const next = !this.saveManager.get().musicEnabled;
+    this.saveManager.update({ musicEnabled: next });
+    this.audio.setMusicEnabled(next);
+  }
+
+  private toggleLanguage(): void {
+    const next = this.saveManager.get().language === 'en' ? 'hi' : 'en';
+    this.saveManager.update({ language: next });
+  }
+
+  private setGarageBackdrop(b: GarageBackdrop): void {
+    this.saveManager.update({ garageBackdrop: b });
+    this.garageScene.setBackdrop(b);
   }
 
   private buildHighwayWorld(highwayId: HighwayId, rampDensityScale = 1.0): void {
@@ -380,6 +534,7 @@ export class GameEngine {
       this.driveScene.remove(this.rivals.root);
       this.rivals.dispose();
     }
+    this.pickups.clear();
 
     const hwConfig = HIGHWAYS[highwayId];
     const qCfg = QUALITY_PRESETS[this.currentQuality];
@@ -387,10 +542,8 @@ export class GameEngine {
 
     this.streamer = new HighwayStreamer(hwConfig, this.textures, wCfg.isWet, qCfg.propDensity, rampDensityScale);
     this.driveScene.add(this.streamer.root);
-
     this.traffic = new TrafficManager(hwConfig);
     this.driveScene.add(this.traffic.root);
-
     this.rivals = new RivalManager(hwConfig);
     this.driveScene.add(this.rivals.root);
 
@@ -412,6 +565,11 @@ export class GameEngine {
     const savedPaint = this.saveManager.getCarPaint(this.currentCarSpec.id);
     this.vehicleRig = await this.vehicleLoader.loadVehicle(this.currentCarSpec, savedPaint);
     this.physics.setSpec(this.currentCarSpec);
+    this.physics.setUpgrades(this.saveManager.getCarUpgrades(this.currentCarSpec.id));
+    if (this.cityPhysics) {
+      this.cityPhysics.setSpec(this.currentCarSpec);
+      this.syncCityUpgrades();
+    }
     this.audio.setProfile(this.currentCarSpec.audioProfile);
 
     if (this.mode === 'garage') {
@@ -440,6 +598,18 @@ export class GameEngine {
     const ok = this.saveManager.unlockCar(id, price);
     if (ok) {
       this.saveManager.update({ selectedCar: id });
+      this.audio.playCoin();
+      this.garageUI.render(this.saveManager.get());
+    }
+    return ok;
+  }
+
+  private buyUpgrade(id: CarId, stat: keyof CarUpgrades): boolean {
+    const ok = this.saveManager.buyUpgrade(id, stat);
+    if (ok) {
+      this.physics.setUpgrades(this.saveManager.getCarUpgrades(id));
+      this.syncCityUpgrades();
+      this.audio.playCoin();
       this.garageUI.render(this.saveManager.get());
     }
     return ok;
@@ -462,9 +632,7 @@ export class GameEngine {
 
   private applyPaint(paint: PaintSelection): void {
     this.saveManager.setCarPaint(this.currentCarSpec.id, paint);
-    if (this.vehicleRig) {
-      this.vehicleLoader.applyPaint(this.vehicleRig, paint);
-    }
+    if (this.vehicleRig) this.vehicleLoader.applyPaint(this.vehicleRig, paint);
   }
 
   private applyWeather(mode: WeatherMode): void {
@@ -474,9 +642,9 @@ export class GameEngine {
     const hwCfg = HIGHWAYS[this.currentHighwayId];
     const qCfg = QUALITY_PRESETS[this.currentQuality];
 
-    this.driveScene.fog = new THREE.FogExp2(wCfg.fogColor, wCfg.fogDensity * hwCfg.fogDensityScale);
+    const fogScale = this.isCityMode() ? 0.55 : hwCfg.fogDensityScale;
+    this.driveScene.fog = new THREE.FogExp2(wCfg.fogColor, wCfg.fogDensity * fogScale);
     this.driveScene.background = new THREE.Color(wCfg.fogColor);
-
     this.sunLight.color.set(wCfg.sunColor);
     this.sunLight.intensity = wCfg.sunIntensity;
     this.hemiLight.color.set(wCfg.hemiSky);
@@ -489,12 +657,14 @@ export class GameEngine {
     this.bloomPass.threshold = wCfg.bloomThreshold;
     this.bloomPass.radius = wCfg.bloomRadius;
 
-    this.envLoader.applyWeather(this.driveScene, wCfg, qCfg.envMapSize);
-    if (this.mode === 'garage') {
-      this.garageScene.scene.environment = this.driveScene.environment;
-    }
+    // Color tint grading per weather biome!
+    const tint = wCfg.isHot ? [1.06, 1.01, 0.93] : wCfg.isSnow ? [0.95, 1.0, 1.07] : wCfg.isNight ? [0.95, 0.98, 1.05] : [1.02, 1.01, 0.99];
+    this.fxPass.uniforms.uTint.value = tint;
+    this.fxPass.uniforms.uSaturation.value = wCfg.isSnow ? 0.96 : wCfg.isHot ? 1.15 : 1.12;
 
-    this.streamer.setWetness(wCfg.isWet, wCfg.isNight, wCfg.windowGlow);
+    this.envLoader.applyWeather(this.driveScene, wCfg, qCfg.envMapSize);
+    if (this.mode === 'garage') this.garageScene.scene.environment = this.driveScene.environment;
+    if (this.streamer) this.streamer.setWetness(wCfg.isWet, wCfg.isNight, wCfg.windowGlow);
     this.weatherEffects.setRain(wCfg.isWet, qCfg.rainCount);
     this.weatherEffects.setSnow(wCfg.isSnow, 680);
     this.syncHUDLabels();
@@ -504,8 +674,16 @@ export class GameEngine {
     this.currentTrafficDensity = density;
     this.saveManager.update({ trafficDensity: density });
     const mult = QUALITY_PRESETS[this.currentQuality].trafficMultiplier;
-    const count = Math.round(TRAFFIC_BASE_COUNTS[density] * mult);
-    this.traffic.setDensityCount(count);
+    this.traffic.setDensityCount(Math.round(TRAFFIC_BASE_COUNTS[density] * mult));
+    if (this.isCityMode() && this.cityWorld) {
+      if (this.cityTraffic) {
+        this.driveScene.remove(this.cityTraffic.root);
+        this.cityTraffic.dispose();
+      }
+      const cnt = density === 'empty' ? 0 : density === 'light' ? 12 : density === 'medium' ? 20 : 28;
+      this.cityTraffic = new CityTraffic(this.cityWorld.cityId, cnt);
+      this.driveScene.add(this.cityTraffic.root);
+    }
     this.syncHUDLabels();
   }
 
@@ -514,7 +692,6 @@ export class GameEngine {
     this.saveManager.update({ quality: preset });
     const qCfg = QUALITY_PRESETS[preset];
     const wCfg = WEATHER_CONFIGS[this.currentWeather];
-
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, qCfg.dprMax));
     this.renderer.shadowMap.enabled = qCfg.shadows;
     this.bloomPass.enabled = qCfg.bloom;
@@ -525,20 +702,11 @@ export class GameEngine {
   }
 
   private cycleWeather(): void {
-    const idx = WEATHER_LIST.indexOf(this.currentWeather);
-    this.applyWeather(WEATHER_LIST[(idx + 1) % WEATHER_LIST.length]);
+    this.applyWeather(WEATHER_LIST[(WEATHER_LIST.indexOf(this.currentWeather) + 1) % WEATHER_LIST.length]);
   }
-
   private cycleTraffic(): void {
-    const idx = TRAFFIC_ORDER.indexOf(this.currentTrafficDensity);
-    this.applyTrafficDensity(TRAFFIC_ORDER[(idx + 1) % TRAFFIC_ORDER.length]);
+    this.applyTrafficDensity(TRAFFIC_ORDER[(TRAFFIC_ORDER.indexOf(this.currentTrafficDensity) + 1) % TRAFFIC_ORDER.length]);
   }
-
-  private cycleQuality(): void {
-    const idx = QUALITY_LIST.indexOf(this.currentQuality);
-    this.applyQuality(QUALITY_LIST[(idx + 1) % QUALITY_LIST.length]);
-  }
-
   private toggleMute(): void {
     const save = this.saveManager.get();
     const muted = !save.muted;
@@ -546,12 +714,10 @@ export class GameEngine {
     this.audio.setVolume(save.volume, muted);
     this.syncHUDLabels();
   }
-
   private toggleTransmission(): void {
     this.physics.manualMode = !this.physics.manualMode;
     this.saveManager.update({ manualTransmission: this.physics.manualMode });
   }
-
   private syncHUDLabels(): void {
     this.hud.setQuickLabels(
       WEATHER_CONFIGS[this.currentWeather].label.toUpperCase(),
@@ -563,16 +729,17 @@ export class GameEngine {
 
   public enterGarage(): void {
     this.saveDriveProgress();
+    this.disposeCityWorld();
+    this.setHighwayVisible(true);
     this.mode = 'garage';
     this.pauseMenu.hide();
     this.hud.setVisible(false);
     this.touchControls.setDrivingVisible(false);
+    this.cameraRig.forceLookBack = false;
 
-    // Ensure selected car is owned when returning to garage
     const save = this.saveManager.get();
     if (!save.unlockedCars.includes(this.currentCarSpec.id) && this.currentCarSpec.priceCredits > 0) {
-      const fallback = CARS.find((c) => save.unlockedCars.includes(c.id)) ?? CARS[0];
-      this.currentCarSpec = fallback;
+      this.currentCarSpec = CARS.find((c) => save.unlockedCars.includes(c.id)) ?? CARS[0];
       void this.loadCurrentCar();
     }
 
@@ -599,24 +766,62 @@ export class GameEngine {
     this.audio.unlock();
     this.playMode = pm;
     this.saveManager.update({ playMode: pm });
+    const lv = getLevelConfig(this.currentLevel);
 
-    if (pm === 'race') {
-      const lv = getLevelConfig(this.currentLevel);
+    if (pm === 'tokyo_city' || pm === 'jaipur_city') {
+      this.setHighwayVisible(false);
+      this.currentWeather = pm === 'jaipur_city' ? 'hot_sunny' : 'night';
+      this.currentTrafficDensity = this.currentTrafficDensity === 'empty' ? 'medium' : this.currentTrafficDensity;
+      this.buildCityWorld(pm);
+      this.applyWeather(this.currentWeather);
+      this.countdownTimer = 0;
+      this.countdownVal = -1;
+      this.goBannerTimer = 0;
+      this.mode = 'driving';
+    } else if (pm === 'race' || pm === 'knockout') {
+      this.disposeCityWorld();
+      this.setHighwayVisible(true);
       this.currentHighwayId = lv.highwayId;
       this.currentWeather = lv.weather;
       this.currentTrafficDensity = lv.trafficDensity;
-      this.raceFinishS = START_S + lv.distanceKm * 1000;
+      this.raceFinishS = START_S + (pm === 'knockout' ? 3.2 : lv.distanceKm) * 1000;
       this.buildHighwayWorld(lv.highwayId, lv.rampDensity === 'high' ? 1.45 : 1.0);
       this.streamer.setFinishLine(this.raceFinishS);
       this.applyWeather(lv.weather);
       this.applyTrafficDensity(lv.trafficDensity);
-      this.rivals.setupRace(lv.rivalCount, START_S, this.currentCarSpec, lv.rivalSkillMin, lv.rivalSkillMax, this.streamer.spline);
+      const rc = pm === 'knockout' ? Math.max(4, lv.rivalCount) : lv.rivalCount;
+      this.rivals.setupRace(rc, START_S, this.currentCarSpec, lv.rivalSkillMin, lv.rivalSkillMax, this.streamer.spline);
+      this.prevRank = rc + 1;
+      this.knockoutTimerSec = 15;
       this.countdownTimer = 2.6;
+      this.lastCountdownBeep = 4;
       this.countdownVal = 3;
       this.goBannerTimer = 0;
+      this.perfectStartChecked = false;
+      this.mode = 'countdown';
+    } else if (pm === 'time_attack') {
+      this.disposeCityWorld();
+      this.setHighwayVisible(true);
+      this.currentHighwayId = lv.highwayId;
+      this.currentWeather = lv.weather;
+      this.currentTrafficDensity = 'light';
+      this.raceFinishS = START_S + lv.distanceKm * 1000;
+      this.timeRemainingSec = lv.targetTimeSec + 4;
+      this.buildHighwayWorld(lv.highwayId, 1.3);
+      this.streamer.setFinishLine(this.raceFinishS);
+      this.rivals.hideAll();
+      this.applyWeather(lv.weather);
+      this.applyTrafficDensity('light');
+      this.countdownTimer = 2.2;
+      this.lastCountdownBeep = 4;
+      this.countdownVal = 3;
+      this.goBannerTimer = 0;
+      this.perfectStartChecked = false;
       this.mode = 'countdown';
     } else {
-      this.buildHighwayWorld(this.currentHighwayId, 1.15);
+      this.disposeCityWorld();
+      this.setHighwayVisible(true);
+      this.buildHighwayWorld(this.currentHighwayId, 1.25);
       this.streamer.setFinishLine(null);
       this.rivals.hideAll();
       this.applyWeather(this.currentWeather);
@@ -637,29 +842,48 @@ export class GameEngine {
     this.nearMissCount = 0;
     this.nearMissStreak = 0;
     this.nearMissTimer = 0;
+    this.nearMissEarnedCr = 0;
+    this.cityNearMissCooldown = 0;
+    this.takedowns = 0;
+    this.coinsCollected = 0;
+    this.lastSpeedCamChunk = -1;
     this.jumpToastTimer = 0;
+    this.alertTimer = 0;
     this.lastSavedDistanceKm = 0;
     this.physics.distanceM = 0;
     this.physics.peakSpeedKmh = 0;
     this.physics.bestJumpDistanceM = 0;
+    this.physics.nitro = 1.0;
     this.repairCar();
 
-    const safeLane = Math.max(0, this.streamer.config.lanes - 1);
-    const startLat = this.streamer.spline.getLaneOffset(safeLane);
-    this.physics.reset(START_S, startLat, pm === 'race' ? 0 : 12);
-    this.physics.updateWorldTransform(this.streamer.spline);
-    this.skidMarks.clear();
-    this.traffic.seedAround(this.physics.s, this.streamer.spline);
+    if (this.isCityMode()) {
+      if (this.vehicleRig) {
+        this.garageScene.carMount.remove(this.vehicleRig.root);
+        this.driveScene.add(this.vehicleRig.root);
+        this.vehicleRig.root.position.copy(this.cityPhysics.worldPos);
+        this.vehicleRig.root.quaternion.copy(this.cityPhysics.worldQuat);
+        this.vehicleRig.bodyGroup.rotation.set(0, 0, 0);
+      }
+      this.camera.position.copy(this.cityCamPos);
+      this.camera.lookAt(this.cityCamLook);
+    } else {
+      const safeLane = Math.max(0, this.streamer.config.lanes - 1);
+      const startLat = this.streamer.spline.getLaneOffset(safeLane);
+      this.physics.reset(START_S, startLat, pm === 'freeroam' ? 12 : 0);
+      this.physics.updateWorldTransform(this.streamer.spline);
+      this.skidMarks.clear();
+      this.traffic.seedAround(this.physics.s, this.streamer.spline);
 
-    if (this.vehicleRig) {
-      this.garageScene.carMount.remove(this.vehicleRig.root);
-      this.driveScene.add(this.vehicleRig.root);
-      this.vehicleRig.root.position.copy(this.physics.worldPos);
-      this.vehicleRig.root.quaternion.copy(this.physics.worldQuat);
+      if (this.vehicleRig) {
+        this.garageScene.carMount.remove(this.vehicleRig.root);
+        this.driveScene.add(this.vehicleRig.root);
+        this.vehicleRig.root.position.copy(this.physics.worldPos);
+        this.vehicleRig.root.quaternion.copy(this.physics.worldQuat);
+      }
+      this.cameraRig.snapTo(this.camera, this.physics, this.vehicleRig);
     }
 
     this.renderPass.scene = this.driveScene;
-    this.cameraRig.snapTo(this.camera, this.physics, this.vehicleRig);
     this.lastFrameTime = performance.now();
   }
 
@@ -668,7 +892,7 @@ export class GameEngine {
       this.mode = 'paused';
       this.saveDriveProgress();
       this.touchControls.setDrivingVisible(false);
-      this.pauseMenu.show(this.saveManager.get(), this.playMode === 'freeroam', this.touchControls.state.tiltEnabled);
+      this.pauseMenu.show(this.saveManager.get(), this.playMode === 'freeroam' || this.isCityMode(), this.touchControls.state.tiltEnabled);
     } else if (this.mode === 'paused') {
       this.resumeDriving();
     }
@@ -682,71 +906,139 @@ export class GameEngine {
   }
 
   private repairCar(): void {
-    if (this.vehicleRig) {
-      this.vehicleLoader.repairVehicle(this.vehicleRig);
-    }
+    if (this.vehicleRig) this.vehicleLoader.repairVehicle(this.vehicleRig);
     this.physics.wrecked = false;
+    if (this.cityPhysics) this.cityPhysics.wrecked = false;
   }
 
-  private handleWrecked(cause: string): void {
+  private handleWrecked(cause: string, titleOverride?: string): void {
     if (this.mode === 'wrecked' || this.mode === 'finished') return;
     this.physics.wrecked = true;
+    if (this.cityPhysics) this.cityPhysics.wrecked = true;
     this.mode = 'wrecked';
     this.touchControls.setDrivingVisible(false);
     this.saveDriveProgress();
     this.audio.playCollision(1.0);
+    this.buzz([120, 40, 180]);
     this.cameraRig.addShake(1.0);
     this.collisionFlash = 0.85;
+    const lang = this.saveManager.get().language;
+    const distKm = this.isCityMode() ? this.cityPhysics.distanceM / 1000 : this.physics.distanceM / 1000;
+    const peak = this.isCityMode() ? this.cityPhysics.peakSpeedKmh : this.physics.peakSpeedKmh;
     this.pauseMenu.showWrecked(
-      this.physics.distanceM / 1000,
-      this.physics.peakSpeedKmh,
-      this.physics.bestJumpDistanceM,
-      cause
+      distKm,
+      peak,
+      this.isCityMode() ? 0 : this.physics.bestJumpDistanceM,
+      cause,
+      titleOverride ?? tr(lang, 'wrecked')
     );
+  }
+
+  private checkAchievements(position: number): string[] {
+    const save = this.saveManager.get();
+    const lang = save.language;
+    const unlocked: string[] = [];
+    const check = (id: string, cond: boolean) => {
+      if (!cond) return;
+      const def = ACHIEVEMENTS.find((a) => a.id === id);
+      if (def && this.saveManager.markAchievement(id, def.rewardCredits)) {
+        unlocked.push(lang === 'hi' ? def.titleHi : def.titleEn);
+      }
+    };
+    check('first_win', position === 1);
+    check('jumper_60', this.physics.bestJumpDistanceM >= 60);
+    check('speed_380', this.physics.peakSpeedKmh >= 380);
+    check('near_miss_5', this.nearMissStreak >= 5 || save.bestNearMissStreak >= 5);
+    check('takedown_3', save.totalTakedowns + this.takedowns >= 3);
+    check('coins_25', save.totalCoins + this.coinsCollected >= 25);
+    check('garage_5', save.unlockedCars.length >= 5);
+    check('champion_10', this.currentLevel === 10 && position >= 1 && this.playMode === 'race');
+    return unlocked;
   }
 
   private handleRaceFinish(): void {
     if (this.mode === 'finished' || this.mode === 'wrecked') return;
     this.mode = 'finished';
     this.touchControls.setDrivingVisible(false);
+    this.audio.playVictoryFanfare();
+    this.buzz([80, 40, 120]);
 
     const lv = getLevelConfig(this.currentLevel);
-    const rank = this.rivals.getPlayerPosition(this.physics.s);
+    const lang = this.saveManager.get().language;
+    const rank = this.playMode === 'time_attack'
+      ? { position: this.timeRemainingSec >= 0 ? 1 : 2, total: 1 }
+      : this.rivals.getPlayerPosition(this.physics.s, START_S, this.raceFinishS);
     const dmgPct = Math.round((this.vehicleRig?.damage.total ?? 0) * 100);
     const stars = rank.position === 1 ? 3 : rank.position <= 3 ? 2 : 1;
+
+    // Evaluate Level's 3 Mini-Missions!
+    let missionBonus = 0;
+    const newlyDoneIds: string[] = [];
+    const missionsRes: MissionProgressResult[] = this.playMode === 'race' ? lv.missions.map((m) => {
+      const done =
+        (m.kind === 'win' && rank.position === 1) ||
+        (m.kind === 'near_miss' && this.nearMissCount >= m.target) ||
+        (m.kind === 'top_speed' && this.physics.peakSpeedKmh >= m.target) ||
+        (m.kind === 'jump_dist' && this.physics.bestJumpDistanceM >= m.target) ||
+        (m.kind === 'low_damage' && dmgPct <= m.target) ||
+        (m.kind === 'coins' && this.coinsCollected >= m.target) ||
+        (m.kind === 'takedown' && this.takedowns >= m.target);
+      if (done) {
+        missionBonus += m.rewardCredits;
+        newlyDoneIds.push(m.id);
+      }
+      return { id: m.id, label: lang === 'hi' ? m.labelHi : m.labelEn, done, reward: m.rewardCredits };
+    }) : [];
 
     const baseReward = Math.round(lv.rewardCredits * 0.55);
     const positionBonus = rank.position === 1 ? lv.rewardCredits : rank.position === 2 ? Math.round(lv.rewardCredits * 0.5) : rank.position === 3 ? Math.round(lv.rewardCredits * 0.25) : 0;
     const jumpBonus = Math.round(Math.min(1000, this.physics.bestJumpDistanceM * 8));
     const cleanBonus = dmgPct < 20 ? Math.round(lv.rewardCredits * 0.25) : 0;
-    const totalReward = baseReward + positionBonus + jumpBonus + cleanBonus;
+    const takedownBonus = this.takedowns * 500;
+    const coinBonus = this.coinsCollected * 60;
+    const totalReward = baseReward + positionBonus + jumpBonus + cleanBonus + this.nearMissEarnedCr + takedownBonus + coinBonus + missionBonus;
 
+    const newAchievements = this.checkAchievements(rank.position);
     const { unlockedNext, newRecord } = this.saveManager.recordRaceFinish(
       this.currentLevel,
       rank.position,
       this.elapsedDriveSec,
       stars,
       totalReward,
-      this.physics.bestJumpDistanceM
+      this.physics.bestJumpDistanceM,
+      this.takedowns,
+      this.coinsCollected,
+      newlyDoneIds
     );
 
     this.pauseMenu.showRaceFinish({
+      playMode: this.playMode,
       level: this.currentLevel,
       levelName: lv.name,
       position: rank.position,
       totalRacers: rank.total,
       timeSeconds: this.elapsedDriveSec,
+      targetTimeSec: lv.targetTimeSec,
       peakSpeedKmh: this.physics.peakSpeedKmh,
       bestJumpM: this.physics.bestJumpDistanceM,
+      nearMissCount: this.nearMissCount,
+      takedowns: this.takedowns,
+      coinsCollected: this.coinsCollected,
       damagePct: dmgPct,
       stars,
       baseReward,
       positionBonus,
       jumpBonus,
       cleanBonus,
+      nearMissBonus: this.nearMissEarnedCr,
+      takedownBonus,
+      coinBonus,
+      missionBonus,
+      missions: missionsRes,
       totalReward,
-      unlockedNextLevel: unlockedNext,
+      unlockedNextLevel: this.playMode === 'race' && unlockedNext,
       newRecord,
+      newAchievements,
     });
   }
 
@@ -761,37 +1053,57 @@ export class GameEngine {
   }
 
   private saveDriveProgress(): void {
+    if (this.isCityMode() && this.cityPhysics) {
+      const totalKm = this.cityPhysics.distanceM / 1000;
+      const deltaKm = Math.max(0, totalKm - this.lastSavedDistanceKm);
+      this.lastSavedDistanceKm = totalKm;
+      this.saveManager.recordDriveStats(this.currentHighwayId, deltaKm, this.cityPhysics.peakSpeedKmh, this.nearMissStreak, 0);
+      return;
+    }
     if (!this.physics) return;
     const totalKm = this.physics.distanceM / 1000;
     const deltaKm = Math.max(0, totalKm - this.lastSavedDistanceKm);
     this.lastSavedDistanceKm = totalKm;
-    this.saveManager.recordDriveStats(
-      this.currentHighwayId,
-      deltaKm,
-      this.physics.peakSpeedKmh,
-      this.nearMissStreak,
-      this.physics.bestJumpDistanceM
-    );
+    this.saveManager.recordDriveStats(this.currentHighwayId, deltaKm, this.physics.peakSpeedKmh, this.nearMissStreak, this.physics.bestJumpDistanceM);
   }
 
   /**
-   * 100% Pure Driver Input Sampling — NO autopilot, NO auto-throttle, NO auto-steering!
+   * 100% Pure Driver Input Sampling (Keyboard + Touch Buttons / Tilt / Wheel + Gamepad API) — ZERO Autopilot!
    */
   private sampleInput(): void {
     const t = this.touchControls.state;
-    const down = this.keys.has('KeyS') || this.keys.has('ArrowDown') || t.brake;
-    const up = this.keys.has('KeyW') || this.keys.has('ArrowUp') || t.gas;
+    let gpGas = 0;
+    let gpBrake = 0;
+    let gpSteer = 0;
+    let gpNitro = false;
+    let gpDrift = false;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = pads && pads[0];
+    if (pad) {
+      gpSteer = Math.abs(pad.axes[0] ?? 0) > 0.12 ? pad.axes[0] : 0;
+      gpGas = pad.buttons[7]?.value ?? 0;
+      gpBrake = pad.buttons[6]?.value ?? 0;
+      gpNitro = Boolean(pad.buttons[0]?.pressed);
+      gpDrift = Boolean(pad.buttons[1]?.pressed);
+    }
+
+    const down = this.keys.has('KeyS') || this.keys.has('ArrowDown') || t.brake || gpBrake > 0.1;
+    const up = this.keys.has('KeyW') || this.keys.has('ArrowUp') || t.gas || gpGas > 0.1;
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || t.left;
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') || t.right;
-    const buttonSteer = (right ? 1 : 0) - (left ? 1 : 0);
+    const keySteer = (right ? 1 : 0) - (left ? 1 : 0);
+    const touchAnalogSteer =
+      t.steeringMode === 'wheel' ? t.wheelSteer :
+      t.steeringMode === 'tilt' ? t.tiltSteer :
+      0;
+    const rawSteer = keySteer !== 0 ? keySteer : Math.abs(gpSteer) > 0.05 ? gpSteer : touchAnalogSteer;
 
-    const rawSteer = buttonSteer !== 0 ? buttonSteer : t.tiltEnabled ? t.tiltSteer : 0;
-
-    this.input.throttle = up ? 1 : 0;
-    this.input.brake = down ? 1 : 0;
+    this.input.throttle = Math.max(up ? 1 : 0, gpGas);
+    this.input.brake = Math.max(down ? 1 : 0, gpBrake);
     this.input.steer = THREE.MathUtils.clamp(rawSteer, -1, 1);
-    this.input.handbrake = this.keys.has('Space') || t.drift;
-    this.input.nitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || t.nitro;
+    this.input.handbrake = this.keys.has('Space') || t.drift || gpDrift;
+    this.input.nitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || t.nitro || gpNitro;
+    this.input.lookBack = this.keys.has('KeyB');
     this.input.shiftUpPressed = this.shiftUpQueue;
     this.input.shiftDownPressed = this.shiftDownQueue;
     this.shiftUpQueue = false;
@@ -800,7 +1112,6 @@ export class GameEngine {
 
   private loop = (now: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
-
     const rawDt = Math.min(0.05, Math.max(0.0001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
     this.totalTimeSec += rawDt;
@@ -813,19 +1124,23 @@ export class GameEngine {
       this.fpsClock = 0;
     }
 
+    this.envLoader.updateTime(this.totalTimeSec);
+
     if (this.mode === 'garage') {
       this.garageScene.update(rawDt);
       this.audio.update(0, 0, 8000, 0, false, false, false, 999, false);
+      this.fxPass.uniforms.uSpeedNorm.value = 0;
+      this.fxPass.uniforms.uNitro.value = 0;
+      this.fxPass.uniforms.uWhiteFlash.value = 0;
       this.renderActiveFrame();
       return;
     }
 
     if (this.mode === 'paused' || this.mode === 'finished' || this.mode === 'wrecked') {
-      // Keep gentle smoke billowing if wrecked!
       if (this.mode === 'wrecked' && this.vehicleRig && Math.random() < 0.6) {
-        this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.35)
-          .applyQuaternion(this.physics.worldQuat)
-          .add(this.physics.worldPos);
+        const wq = this.isCityMode() ? this.cityPhysics.worldQuat : this.physics.worldQuat;
+        const wp = this.isCityMode() ? this.cityPhysics.worldPos : this.physics.worldPos;
+        this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.35).applyQuaternion(wq).add(wp);
         this.particles.emitSmoke(this.tmpVecA, 1.3);
         this.particles.update(rawDt);
       }
@@ -834,16 +1149,46 @@ export class GameEngine {
       return;
     }
 
-    // Race Countdown (3 - 2 - 1 - GO!)
+    // Hit-stop micro-freeze on dramatic Takedowns!
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer -= rawDt;
+      this.renderActiveFrame();
+      return;
+    }
+
+    this.sampleInput();
+    this.cameraRig.forceLookBack = this.input.lookBack || this.hudLookBack;
+
+    if (this.isCityMode() && this.cityWorld && this.cityTraffic) {
+      this.stepCityFrame(rawDt);
+      return;
+    }
+
+    const lang = this.saveManager.get().language;
+
+    // Race Countdown with Audio Beeps & Perfect Start!
     if (this.mode === 'countdown') {
       this.countdownTimer -= rawDt;
-      if (this.countdownTimer > 1.7) this.countdownVal = 3;
-      else if (this.countdownTimer > 0.85) this.countdownVal = 2;
-      else if (this.countdownTimer > 0) this.countdownVal = 1;
-      else {
+      const nextVal = this.countdownTimer > 1.7 ? 3 : this.countdownTimer > 0.85 ? 2 : this.countdownTimer > 0 ? 1 : 0;
+      if (nextVal < this.lastCountdownBeep && nextVal >= 1) {
+        this.lastCountdownBeep = nextVal;
+        this.audio.playCountdownBeep(false);
+      }
+      if (nextVal === 0) {
+        this.lastCountdownBeep = 0;
+        this.audio.playCountdownBeep(true);
         this.countdownVal = 0;
         this.goBannerTimer = 0.85;
         this.mode = 'driving';
+        if (!this.perfectStartChecked && this.input.throttle > 0.5) {
+          this.perfectStartChecked = true;
+          this.physics.speedForward = 24;
+          this.physics.boostPadTimer = 0.8;
+          this.audio.playBoostPad();
+          this.showAlert(tr(lang, 'perfectStart'), 'green', 1.6);
+        }
+      } else {
+        this.countdownVal = nextVal;
       }
     } else if (this.goBannerTimer > 0) {
       this.goBannerTimer -= rawDt;
@@ -854,6 +1199,30 @@ export class GameEngine {
 
     if (this.mode === 'driving') {
       this.elapsedDriveSec += rawDt;
+      this.audio.tickMusic(rawDt, true, this.physics.nitroActive);
+
+      if (this.playMode === 'time_attack') {
+        this.timeRemainingSec -= rawDt;
+        if (this.timeRemainingSec <= 0) {
+          this.handleWrecked(tr(lang, 'timeUp'), tr(lang, 'timeUp'));
+          return;
+        }
+      }
+
+      if (this.playMode === 'knockout') {
+        this.knockoutTimerSec -= rawDt;
+        if (this.knockoutTimerSec <= 0) {
+          this.knockoutTimerSec = 15;
+          const res = this.rivals.eliminateLowest(this.physics.s);
+          if (res.target === 'player') {
+            this.handleWrecked(tr(lang, 'knockoutOut'), tr(lang, 'eliminated'));
+            return;
+          } else if (res.target) {
+            this.showAlert(`${res.target.name} ${tr(lang, 'eliminated')}`, 'red', 1.8);
+            this.audio.playOvertake();
+          }
+        }
+      }
     }
 
     this.saveTimer += rawDt;
@@ -862,25 +1231,61 @@ export class GameEngine {
       this.saveDriveProgress();
     }
 
-    this.sampleInput();
-
     const wCfg = WEATHER_CONFIGS[this.currentWeather];
     const qCfg = QUALITY_PRESETS[this.currentQuality];
     const locked = this.mode === 'countdown';
 
-    // Fixed-timestep physics substeps (1/120s)
+    // Slipstream / Drafting detection behind rivals!
+    this.physics.slipstreaming = !locked && (this.playMode === 'race' || this.playMode === 'knockout')
+      && this.physics.getSpeedKmh() > 130
+      && this.rivals.getDraftingTarget(this.physics.s, this.physics.lateral) !== null;
+
+    // Speed Camera Trap Flash every 15 chunks when flying fast!
+    const curChunk = Math.floor(this.physics.s / CHUNK_LENGTH);
+    if (!locked && curChunk >= 10 && curChunk % 15 === 0 && curChunk !== this.lastSpeedCamChunk && this.physics.getSpeedKmh() > 190) {
+      this.lastSpeedCamChunk = curChunk;
+      const spd = Math.round(this.physics.getSpeedKmh());
+      this.whiteFlash = 0.72;
+      this.audio.playSpeedCam();
+      const bonus = Math.round(spd * 0.8);
+      this.saveManager.addCredits(bonus);
+      this.showAlert(`${tr(lang, 'speedCam')} ${spd} km/h +${bonus} CR`, 'cyan', 1.8);
+    }
+
+    // Track Pickups (Coins + Boost Pads!)
+    this.pickups.update(
+      rawDt,
+      this.physics.s,
+      this.physics.lateral,
+      this.physics.heightAboveRoad,
+      this.streamer.spline,
+      () => {
+        this.coinsCollected++;
+        this.saveManager.addCredits(60);
+        this.audio.playCoin();
+        this.buzz(25);
+      },
+      () => {
+        this.physics.boostPadTimer = 1.15;
+        this.physics.nitro = Math.min(1.0, this.physics.nitro + 0.35);
+        this.audio.playBoostPad();
+        this.buzz([40, 20, 40]);
+        this.showAlert(tr(lang, 'boostPad'), 'cyan', 1.1);
+      }
+    );
+
     this.accumulator += rawDt;
     let steps = 0;
     while (this.accumulator >= FIXED_DT && steps < 6) {
       this.physics.step(FIXED_DT, this.input, this.streamer.spline, wCfg.gripMultiplier, locked);
       if (this.physics.shiftPopEvent) this.audio.playShiftPop();
 
-      // Handle heavy landing from speed breaker / jump ramp!
       if (this.physics.justLandedIntensity > 0) {
         const intensity = this.physics.justLandedIntensity;
         const jumpM = this.physics.justLandedDistanceM;
         this.cameraRig.addShake(intensity * 0.55);
         this.audio.playCollision(intensity * 0.5);
+        this.buzz(Math.round(40 + intensity * 60));
         if (jumpM >= 8) {
           this.lastJumpToastM = jumpM;
           this.jumpToastTimer = 2.0;
@@ -888,7 +1293,7 @@ export class GameEngine {
         if (intensity > 0.55) {
           this.particles.emitSparks(this.physics.worldPos, new THREE.Vector3(0, 1, 0), Math.round(intensity * 14));
           if (this.vehicleRig && intensity > 0.85) {
-            this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', (intensity - 0.75) * 0.35);
+            this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', (intensity - 0.75) * 0.32 * this.physics.armorDamageMult);
           }
         }
       }
@@ -898,19 +1303,19 @@ export class GameEngine {
           this.physics,
           this.streamer.spline,
           this.traffic,
-          this.playMode === 'race' ? this.rivals : null,
+          this.playMode === 'race' || this.playMode === 'knockout' ? this.rivals : null,
           (ev) => {
             this.particles.emitSparks(ev.worldPos, ev.normal, Math.round(10 + ev.intensity * 18));
             this.cameraRig.addShake(ev.intensity * 0.75);
             this.collisionFlash = Math.min(0.9, 0.28 + ev.intensity * 0.62);
             this.audio.playCollision(ev.intensity);
+            this.buzz(Math.round(45 + ev.intensity * 110));
             this.nearMissStreak = 0;
 
             if (this.vehicleRig && ev.intensity > 0.14) {
-              this.vehicleLoader.applyImpactDamage(this.vehicleRig, ev.zone, ev.intensity);
+              this.vehicleLoader.applyImpactDamage(this.vehicleRig, ev.zone, ev.intensity * this.physics.armorDamageMult);
               if (this.vehicleRig.damage.total >= 1.0) {
-                const cause = ev.type === 'traffic' ? 'Severe traffic collision' : ev.type === 'rival' ? 'High-speed racing crash' : 'Catastrophic barrier impact';
-                this.handleWrecked(cause);
+                this.handleWrecked(ev.type === 'traffic' ? 'Severe traffic collision' : ev.type === 'rival' ? 'High-speed racing crash' : 'Barrier impact');
                 return;
               }
             }
@@ -918,9 +1323,23 @@ export class GameEngine {
           (bonus) => {
             this.nearMissCount++;
             this.nearMissStreak++;
-            this.lastNearMissBonus = bonus * Math.min(5, this.nearMissStreak);
-            this.nearMissTimer = 1.9;
+            const cr = Math.min(600, Math.round(bonus * 0.35 * Math.min(4, this.nearMissStreak)));
+            this.nearMissEarnedCr += cr;
+            this.lastNearMissBonus = cr;
+            this.physics.nitro = Math.min(1.0, this.physics.nitro + 0.22); // REAL Instant NOS Reward!
+            this.nearMissTimer = 1.8;
             this.nearMissDecayTimer = 6.5;
+            this.audio.playNearMissChime(this.nearMissStreak);
+            this.buzz(28);
+          },
+          (rivalName, pos) => {
+            this.takedowns++;
+            this.hitStopTimer = 0.065;
+            this.physics.nitro = Math.min(1.0, this.physics.nitro + 0.45);
+            this.particles.emitSparks(pos, new THREE.Vector3(0, 1, 0), 28);
+            this.audio.playTakedown();
+            this.buzz([90, 30, 120]);
+            this.showAlert(`${tr(lang, 'takedown')} ${rivalName}! +500 CR`, 'gold', 2.0);
           }
         );
       }
@@ -929,8 +1348,7 @@ export class GameEngine {
       steps++;
     }
 
-    // Check Finish Line in Race Mode!
-    if (this.playMode === 'race' && this.mode === 'driving' && this.physics.s >= this.raceFinishS) {
+    if (this.playMode !== 'freeroam' && this.mode === 'driving' && this.physics.s >= this.raceFinishS) {
       this.handleRaceFinish();
     }
 
@@ -938,30 +1356,18 @@ export class GameEngine {
     this.nearMissDecayTimer = Math.max(0, this.nearMissDecayTimer - rawDt);
     if (this.nearMissDecayTimer <= 0) this.nearMissStreak = 0;
     this.jumpToastTimer = Math.max(0, this.jumpToastTimer - rawDt);
+    this.alertTimer = Math.max(0, this.alertTimer - rawDt);
     this.collisionFlash = Math.max(0, this.collisionFlash - rawDt * 2.8);
+    this.whiteFlash = Math.max(0, this.whiteFlash - rawDt * 3.2);
 
-    this.streamer.update(
-      this.physics.s,
-      this.physics.worldPos,
-      qCfg.viewChunksAhead,
-      qCfg.viewChunksBehind
-    );
-
+    this.streamer.update(this.physics.s, this.physics.worldPos, qCfg.viewChunksAhead, qCfg.viewChunksBehind);
     this.traffic.update(rawDt, this.physics.s, this.streamer.spline, wCfg.isNight);
 
-    if (this.playMode === 'race') {
-      this.rivals.update(
-        rawDt,
-        this.physics.s,
-        this.raceFinishS,
-        this.elapsedDriveSec,
-        this.streamer.spline,
-        this.traffic.pool,
-        this.mode === 'driving'
-      );
+    if (this.playMode === 'race' || this.playMode === 'knockout') {
+      this.rivals.update(rawDt, this.physics.s, this.raceFinishS, this.elapsedDriveSec, this.streamer.spline, this.traffic.pool, this.mode === 'driving');
     }
 
-    this.syncVehicleVisuals(rawDt, wCfg.isNight, wCfg.isWet);
+    this.syncVehicleVisuals(rawDt, wCfg.isNight, wCfg.isWet, wCfg.isSnow);
 
     this.envLoader.getSkyMesh().position.copy(this.physics.worldPos);
     const elev = THREE.MathUtils.degToRad(wCfg.sunElevation);
@@ -980,28 +1386,33 @@ export class GameEngine {
 
     this.particles.update(rawDt);
     this.weatherEffects.updateRain(rawDt, this.physics.worldPos, this.physics.speedForward, inTunnel);
-    this.weatherEffects.updateSpeedLines(this.physics.getSpeedKmh(), this.physics.nitroActive, this.totalTimeSec);
+    this.weatherEffects.updateSpeedLines(this.physics.getSpeedKmh(), this.physics.nitroActive || this.physics.slipstreaming, this.totalTimeSec);
+
+    // Update Cinematic Post-FX Shader uniforms!
+    this.fxPass.uniforms.uSpeedNorm.value = THREE.MathUtils.clamp(this.physics.getSpeedKmh() / 380, 0, 1);
+    this.fxPass.uniforms.uNitro.value = this.physics.nitroActive ? 1.0 : 0.0;
+    this.fxPass.uniforms.uWhiteFlash.value = this.whiteFlash;
 
     this.cameraRig.update(rawDt, this.camera, this.physics, this.vehicleRig);
 
     const closestTrafficDist = this.traffic.getClosestPassingDistance(this.physics);
-    this.audio.update(
-      this.physics.getSpeedKmh(),
-      this.physics.rpm,
-      this.physics.spec.maxRpm,
-      this.physics.throttle,
-      this.physics.drifting,
-      this.physics.nitroActive,
-      inTunnel,
-      closestTrafficDist,
-      true
-    );
+    this.audio.update(this.physics.getSpeedKmh(), this.physics.rpm, this.physics.spec.maxRpm, this.physics.throttle, this.physics.drifting, this.physics.nitroActive, inTunnel, closestTrafficDist, true);
 
     const hwCfg = HIGHWAYS[this.currentHighwayId];
     const lvCfg = getLevelConfig(this.currentLevel);
-    const rank = this.playMode === 'race' ? this.rivals.getPlayerPosition(this.physics.s) : { position: 1, total: 1 };
-    const dmgPct = Math.round((this.vehicleRig?.damage.total ?? 0) * 100);
+    const rank = (this.playMode === 'race' || this.playMode === 'knockout')
+      ? this.rivals.getPlayerPosition(this.physics.s, START_S, this.raceFinishS)
+      : { position: 1, total: 1, leaderGapM: 0, dots: [] };
 
+    if ((this.playMode === 'race' || this.playMode === 'knockout') && this.mode === 'driving') {
+      if (rank.position < this.prevRank) {
+        this.audio.playOvertake();
+        this.showAlert(`${tr(lang, 'overtake')} → P${rank.position}`, 'green', 1.1);
+      }
+      this.prevRank = rank.position;
+    }
+
+    const dmgPct = Math.round((this.vehicleRig?.damage.total ?? 0) * 100);
     const snap: TelemetrySnapshot = {
       speedKmh: this.physics.getSpeedKmh(),
       rpm: this.physics.rpm,
@@ -1014,20 +1425,28 @@ export class GameEngine {
       nitro: this.physics.nitro,
       nitroActive: this.physics.nitroActive,
       drifting: this.physics.drifting,
+      slipstreaming: this.physics.slipstreaming,
       slipAngle: this.physics.slipAngle,
       airborne: this.physics.airborne,
       airHeightM: this.physics.heightAboveRoad,
       lastJumpM: this.lastJumpToastM,
       jumpToastTimer: this.jumpToastTimer,
+      alertText: this.alertText,
+      alertKind: this.alertKind,
+      alertTimer: this.alertTimer,
       inTunnel,
       headlightsOn: this.headlightsOn,
       distanceKm: Math.max(0, (this.physics.s - START_S) / 1000),
       elapsedSeconds: this.elapsedDriveSec,
+      timeRemainingSec: this.timeRemainingSec,
+      knockoutTimerSec: this.knockoutTimerSec,
       peakSpeedKmh: this.physics.peakSpeedKmh,
       nearMissCount: this.nearMissCount,
       nearMissStreak: this.nearMissStreak,
       nearMissTimer: this.nearMissTimer,
       lastNearMissBonus: this.lastNearMissBonus,
+      takedowns: this.takedowns,
+      coinsCollected: this.coinsCollected,
       manualMode: this.physics.manualMode,
       fps: this.currentFps,
       damagePct: dmgPct,
@@ -1040,26 +1459,29 @@ export class GameEngine {
       playMode: this.playMode,
       levelNumber: this.currentLevel,
       levelName: lvCfg.name,
-      raceDistanceKm: lvCfg.distanceKm,
+      raceDistanceKm: Math.max(0.1, (this.raceFinishS - START_S) / 1000),
       racePosition: rank.position,
       totalRacers: rank.total,
+      leaderGapM: rank.leaderGapM,
+      raceDots: rank.dots,
       countdownVal: this.countdownVal,
+      perfectStartWindow: this.countdownVal === 0,
       credits: this.saveManager.get().credits,
       weatherLabel: wCfg.label,
+      musicEnabled: this.saveManager.get().musicEnabled,
+      language: lang,
     };
     this.hud.update(snap);
 
     if (this.vehicleRig && this.vehicleRig.damage.total > 0.42 && Math.random() < 0.38) {
-      this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.38)
-        .applyQuaternion(this.physics.worldQuat)
-        .add(this.physics.worldPos);
+      this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.38).applyQuaternion(this.physics.worldQuat).add(this.physics.worldPos);
       this.particles.emitSmoke(this.tmpVecA, this.vehicleRig.damage.total > 0.72 ? 1.15 : 0.75);
     }
 
     this.renderActiveFrame();
   };
 
-  private syncVehicleVisuals(dt: number, isNight: boolean, isWet: boolean): void {
+  private syncVehicleVisuals(dt: number, isNight: boolean, isWet: boolean, isSnow: boolean): void {
     const rig = this.vehicleRig;
     const p = this.physics;
     rig.root.position.copy(p.worldPos);
@@ -1072,11 +1494,10 @@ export class GameEngine {
     rig.wheelSpinners.fr.rotation.x = -p.wheelSpinAngle;
     rig.wheelSpinners.rl.rotation.x = -p.wheelSpinAngle;
     rig.wheelSpinners.rr.rotation.x = -p.wheelSpinAngle;
-
     rig.steeringWheel.rotation.z = p.visualSteerAngle * 2.4;
-    const hideCabin = this.cameraRig.mode === 'cockpit';
-    for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
 
+    const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack;
+    for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
     for (const m of rig.brakeDiscMaterials) m.emissiveIntensity = p.brakeTemp * 1.65;
 
     this.vehicleLoader.setLightsState(rig, this.headlightsOn, p.brake > 0.1 || this.input.handbrake, isNight || p.currentFrame.inTunnel);
@@ -1100,13 +1521,13 @@ export class GameEngine {
 
     const skidActive = !p.airborne && (p.drifting || (p.brake > 0.75 && p.getSpeedKmh() > 80));
     this.skidMarks.emit(this.tmpVecA, this.tmpVecB, this.tmpVecC, skidActive);
-    if (skidActive && !isWet) {
+    if (skidActive && !isWet && !isSnow) {
       this.particles.emitSmoke(this.tmpVecA, 1.0);
       this.particles.emitSmoke(this.tmpVecB, 1.0);
     }
-    if (!p.airborne && isWet && p.getSpeedKmh() > 65 && !p.currentFrame.inTunnel) {
-      this.particles.emitSpray(this.tmpVecA, 1);
-      this.particles.emitSpray(this.tmpVecB, 1);
+    if (!p.airborne && (isWet || isSnow) && p.getSpeedKmh() > 60 && !p.currentFrame.inTunnel) {
+      this.particles.emitSpray(this.tmpVecA, isSnow ? 1.4 : 1);
+      this.particles.emitSpray(this.tmpVecB, isSnow ? 1.4 : 1);
     }
 
     this.dashUpdateTimer += dt;
@@ -1118,8 +1539,259 @@ export class GameEngine {
 
   private renderActiveFrame(): void {
     const qCfg = QUALITY_PRESETS[this.currentQuality];
-    if (qCfg.bloom) this.composer.render();
-    else this.renderer.render(this.renderPass.scene, this.camera);
+    this.bloomPass.enabled = qCfg.bloom;
+    this.composer.render();
+  }
+
+  private stepCityFrame(rawDt: number): void {
+    const world = this.cityWorld!;
+    const traf = this.cityTraffic!;
+    const p = this.cityPhysics;
+    const wCfg = WEATHER_CONFIGS[this.currentWeather];
+    const lang = this.saveManager.get().language;
+    const isJaipur = world.cityId === 'jaipur_city';
+
+    this.elapsedDriveSec += rawDt;
+    this.audio.tickMusic(rawDt, true, p.nitroActive);
+    this.saveTimer += rawDt;
+    if (this.saveTimer >= 5.0) {
+      this.saveTimer = 0;
+      this.saveDriveProgress();
+    }
+
+    const onHit = (pos: THREE.Vector3, normal: THREE.Vector3, intensity: number, cause: string) => {
+      this.particles.emitSparks(pos, normal, Math.round(8 + intensity * 14));
+      this.cameraRig.addShake(intensity * 0.65);
+      this.collisionFlash = Math.min(0.85, 0.22 + intensity * 0.55);
+      this.audio.playCollision(intensity);
+      this.buzz(Math.round(40 + intensity * 90));
+      this.nearMissStreak = 0;
+      if (this.vehicleRig && intensity > 0.16) {
+        const armorMult = 1 - (this.saveManager.getCarUpgrades(this.currentCarSpec.id).armor - 1) * 0.12;
+        this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', intensity * 0.65 * armorMult);
+        if (this.vehicleRig.damage.total >= 1.0) {
+          this.handleWrecked(cause);
+        }
+      }
+    };
+
+    this.accumulator += rawDt;
+    let steps = 0;
+    while (this.accumulator >= FIXED_DT && steps < 6) {
+      p.step(FIXED_DT, this.input, world, wCfg.gripMultiplier, (ev) => {
+        onHit(ev.worldPos, ev.normal, ev.intensity, 'City building collision');
+      });
+      this.accumulator -= FIXED_DT;
+      steps++;
+    }
+
+    world.update(rawDt);
+    traf.update(rawDt, world);
+
+    // Player vs City Traffic (auto-rickshaws, taxis, police!)
+    this.cityNearMissCooldown = Math.max(0, this.cityNearMissCooldown - rawDt);
+    const tc = traf.resolvePlayerCollision(p.x, p.z, p.speed);
+    if (tc.hit) {
+      p.x += tc.pushX;
+      p.z += tc.pushZ;
+      p.speed *= 0.55;
+      p.syncTransform();
+      onHit(new THREE.Vector3(p.x, p.y + 0.6, p.z), new THREE.Vector3(0, 1, 0), tc.intensity, 'City traffic crash');
+    } else if (tc.nearMiss && this.cityNearMissCooldown <= 0) {
+      this.cityNearMissCooldown = 1.2;
+      this.nearMissCount++;
+      this.nearMissStreak++;
+      const cr = Math.min(450, 90 * Math.min(4, this.nearMissStreak));
+      this.nearMissEarnedCr += cr;
+      this.lastNearMissBonus = cr;
+      this.saveManager.addCredits(cr);
+      p.nitro = Math.min(1.0, p.nitro + 0.22);
+      this.nearMissTimer = 1.6;
+      this.nearMissDecayTimer = 6.0;
+      this.audio.playNearMissChime(this.nearMissStreak);
+      this.buzz(26);
+    }
+
+    this.nearMissTimer = Math.max(0, this.nearMissTimer - rawDt);
+    this.nearMissDecayTimer = Math.max(0, this.nearMissDecayTimer - rawDt);
+    if (this.nearMissDecayTimer <= 0) this.nearMissStreak = 0;
+    this.alertTimer = Math.max(0, this.alertTimer - rawDt);
+    this.collisionFlash = Math.max(0, this.collisionFlash - rawDt * 2.8);
+    this.whiteFlash = Math.max(0, this.whiteFlash - rawDt * 3.2);
+
+    // Sync car visuals
+    const rig = this.vehicleRig;
+    if (rig) {
+      rig.root.position.copy(p.worldPos);
+      rig.root.quaternion.copy(p.worldQuat);
+      rig.bodyGroup.rotation.set(p.bodyPitch, 0, p.bodyRoll);
+      rig.wheelPivots.fl.rotation.y = p.steerAngle;
+      rig.wheelPivots.fr.rotation.y = p.steerAngle;
+      rig.wheelSpinners.fl.rotation.x = -p.wheelSpin;
+      rig.wheelSpinners.fr.rotation.x = -p.wheelSpin;
+      rig.wheelSpinners.rl.rotation.x = -p.wheelSpin;
+      rig.wheelSpinners.rr.rotation.x = -p.wheelSpin;
+      rig.steeringWheel.rotation.z = p.steerAngle * 2.4;
+
+      const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack;
+      for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
+      this.vehicleLoader.setLightsState(rig, this.headlightsOn, this.input.brake > 0.1 || this.input.handbrake || p.gear === -1, wCfg.isNight);
+
+      for (const flame of rig.nitroFlames) {
+        flame.visible = p.nitroActive;
+        if (p.nitroActive) {
+          flame.scale.set(0.95, 0.95, 0.8 + Math.random() * 0.4);
+          flame.getWorldPosition(this.tmpVecA);
+          this.particles.emitNitroFlame(this.tmpVecA, p.spec.isElectric);
+        }
+      }
+
+      const rearHalfTrack = p.spec.trackWidth * 0.5 + 0.08;
+      const rearZ = p.spec.wheelbase * 0.5;
+      this.tmpVecA.set(-rearHalfTrack, 0.06, rearZ).applyQuaternion(p.worldQuat).add(p.worldPos);
+      this.tmpVecB.set(rearHalfTrack, 0.06, rearZ).applyQuaternion(p.worldQuat).add(p.worldPos);
+      this.tmpVecC.set(1, 0, 0).applyQuaternion(p.worldQuat);
+      const skid = !p.airborne && (p.drifting || (this.input.brake > 0.7 && p.getSpeedKmh() > 65));
+      this.skidMarks.emit(this.tmpVecA, this.tmpVecB, this.tmpVecC, skid);
+      if (skid && !wCfg.isWet && !wCfg.isSnow) {
+        this.particles.emitSmoke(this.tmpVecA, 0.9);
+        this.particles.emitSmoke(this.tmpVecB, 0.9);
+      }
+      if (!p.airborne && (wCfg.isWet || wCfg.isSnow) && p.getSpeedKmh() > 50) {
+        this.particles.emitSpray(this.tmpVecA, wCfg.isSnow ? 1.3 : 0.9);
+        this.particles.emitSpray(this.tmpVecB, wCfg.isSnow ? 1.3 : 0.9);
+      }
+      if (rig.damage.total > 0.42 && Math.random() < 0.35) {
+        this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.38).applyQuaternion(p.worldQuat).add(p.worldPos);
+        this.particles.emitSmoke(this.tmpVecA, rig.damage.total > 0.72 ? 1.15 : 0.75);
+      }
+
+      this.dashUpdateTimer += rawDt;
+      if (this.dashUpdateTimer >= 0.065) {
+        this.dashUpdateTimer = 0;
+        this.vehicleLoader.updateDashDisplay(rig, p.getSpeedKmh(), p.gear, p.rpm / Math.max(1000, p.spec.maxRpm));
+      }
+    }
+
+    // 360° City Camera Follow
+    const mode = this.cameraRig.mode;
+    const lookBack = this.cameraRig.forceLookBack;
+    const dirSign = lookBack ? -1 : 1;
+    const fx = -Math.sin(p.yaw) * dirSign;
+    const fz = -Math.cos(p.yaw) * dirSign;
+    const speedFrac = THREE.MathUtils.clamp(p.getSpeedKmh() / 220, 0, 1);
+
+    if (mode === 'bumper' && !lookBack) {
+      this.tmpVecA.set(p.x + fx * 1.4, p.y + 1.05, p.z + fz * 1.4);
+      this.tmpVecB.set(p.x + fx * 22, p.y + 0.95, p.z + fz * 22);
+      this.cityCamPos.copy(this.tmpVecA);
+      this.cityCamLook.copy(this.tmpVecB);
+    } else if (mode === 'cockpit' && !lookBack) {
+      this.tmpVecA.set(p.x - Math.sin(p.yaw) * 0.12 - Math.cos(p.yaw) * 0.25, p.y + 1.18, p.z - Math.cos(p.yaw) * 0.12 + Math.sin(p.yaw) * 0.25);
+      this.tmpVecB.set(p.x + fx * 26, p.y + 1.08, p.z + fz * 26);
+      this.cityCamPos.copy(this.tmpVecA);
+      this.cityCamLook.copy(this.tmpVecB);
+    } else {
+      const dist = mode === 'chase_far' ? 10.6 : 7.8;
+      const height = mode === 'chase_far' ? 4.4 : 3.0;
+      this.tmpVecA.set(p.x - fx * (dist + speedFrac * 1.2), p.y + height + (p.airborne ? 0.5 : 0), p.z - fz * (dist + speedFrac * 1.2));
+      this.tmpVecB.set(p.x + fx * 12, p.y + 1.25, p.z + fz * 12);
+      this.cityCamPos.lerp(this.tmpVecA, Math.min(1, rawDt * (lookBack ? 24 : 9.5)));
+      this.cityCamLook.lerp(this.tmpVecB, Math.min(1, rawDt * (lookBack ? 28 : 12)));
+    }
+    this.camera.position.copy(this.cityCamPos);
+    this.camera.lookAt(this.cityCamLook);
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 60 + speedFrac * 14 + (p.nitroActive ? 7 : 0), Math.min(1, rawDt * 8));
+    this.camera.updateProjectionMatrix();
+
+    // Lighting & Sky follow player
+    this.envLoader.getSkyMesh().position.copy(p.worldPos);
+    const elev = THREE.MathUtils.degToRad(wCfg.sunElevation);
+    const azim = THREE.MathUtils.degToRad(wCfg.sunAzimuth);
+    this.sunLight.position.set(
+      p.x + Math.cos(elev) * Math.sin(azim) * 70,
+      p.y + Math.sin(elev) * 70,
+      p.z - Math.cos(elev) * Math.cos(azim) * 70
+    );
+    this.sunLight.target.position.copy(p.worldPos);
+
+    this.particles.update(rawDt);
+    this.weatherEffects.updateRain(rawDt, p.worldPos, Math.abs(p.speed), false);
+    this.weatherEffects.updateSpeedLines(p.getSpeedKmh(), p.nitroActive, this.totalTimeSec);
+    this.fxPass.uniforms.uSpeedNorm.value = THREE.MathUtils.clamp(p.getSpeedKmh() / 340, 0, 1);
+    this.fxPass.uniforms.uNitro.value = p.nitroActive ? 1.0 : 0.0;
+    this.fxPass.uniforms.uWhiteFlash.value = this.whiteFlash;
+
+    const closestDist = traf.getClosestDistance(p.x, p.z);
+    this.audio.update(p.getSpeedKmh(), p.rpm, p.spec.maxRpm, this.input.throttle, p.drifting, p.nitroActive, false, closestDist, true);
+
+    const dmgPct = Math.round((this.vehicleRig?.damage.total ?? 0) * 100);
+    const cityZone = world.getZoneAt(p.x, p.z);
+    const signalState = world.getNearestSignalState(p.x, p.z, p.yaw);
+
+    this.hud.update({
+      speedKmh: p.getSpeedKmh(),
+      rpm: p.rpm,
+      redlineRpm: p.spec.redlineRpm,
+      maxRpm: p.spec.maxRpm,
+      gear: p.gear,
+      throttle: this.input.throttle,
+      brake: this.input.brake,
+      steerAngle: p.steerAngle,
+      nitro: p.nitro,
+      nitroActive: p.nitroActive,
+      drifting: p.drifting,
+      slipstreaming: false,
+      slipAngle: 0,
+      airborne: p.airborne,
+      airHeightM: p.y,
+      lastJumpM: 0,
+      jumpToastTimer: 0,
+      alertText: this.alertText,
+      alertKind: this.alertKind,
+      alertTimer: this.alertTimer,
+      inTunnel: false,
+      headlightsOn: this.headlightsOn,
+      distanceKm: p.distanceM / 1000,
+      elapsedSeconds: this.elapsedDriveSec,
+      timeRemainingSec: 0,
+      knockoutTimerSec: 0,
+      peakSpeedKmh: p.peakSpeedKmh,
+      nearMissCount: this.nearMissCount,
+      nearMissStreak: this.nearMissStreak,
+      nearMissTimer: this.nearMissTimer,
+      lastNearMissBonus: this.lastNearMissBonus,
+      takedowns: 0,
+      coinsCollected: 0,
+      manualMode: false,
+      fps: this.currentFps,
+      damagePct: dmgPct,
+      healthPct: Math.max(0, 100 - dmgPct),
+      collisionFlash: this.collisionFlash,
+      cameraMode: this.cameraRig.mode,
+      highwayName: isJaipur ? 'JAIPUR CITY' : 'TOKYO CITY',
+      highwayRegion: isJaipur ? 'PINK CITY' : 'SHIBUYA',
+      carName: this.currentCarSpec.name,
+      playMode: this.playMode,
+      levelNumber: 0,
+      levelName: cityZone,
+      raceDistanceKm: 1,
+      racePosition: 1,
+      totalRacers: 1,
+      leaderGapM: 0,
+      raceDots: [],
+      countdownVal: -1,
+      perfectStartWindow: false,
+      credits: this.saveManager.get().credits,
+      weatherLabel: wCfg.label,
+      musicEnabled: this.saveManager.get().musicEnabled,
+      language: lang,
+      cityZone,
+      signalState,
+    });
+    this.hud.drawCityMinimap(world, p, traf);
+
+    this.renderActiveFrame();
   }
 
   private bindEvents(): void {
@@ -1135,45 +1807,36 @@ export class GameEngine {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
-        e.preventDefault();
-      }
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       this.keys.add(e.code);
-
       if (e.repeat) return;
       if (e.code === 'KeyC' && (this.mode === 'driving' || this.mode === 'countdown')) this.cameraRig.cycleMode();
+      else if (e.code === 'KeyH' && this.mode === 'driving') this.honkHorn();
       else if (e.code === 'KeyL' && this.mode === 'driving') this.headlightsOn = !this.headlightsOn;
+      else if (e.code === 'KeyM' && this.mode === 'driving') this.toggleMusic();
       else if (e.code === 'KeyR' && (this.mode === 'driving' || this.mode === 'wrecked')) this.startSession(this.playMode);
       else if (e.code === 'KeyE' && this.mode === 'driving') this.shiftUpQueue = true;
       else if (e.code === 'KeyQ' && this.mode === 'driving') this.shiftDownQueue = true;
-      else if ((e.code === 'Escape' || e.code === 'KeyP') && (this.mode === 'driving' || this.mode === 'countdown' || this.mode === 'paused')) {
-        this.togglePause();
-      }
+      else if ((e.code === 'Escape' || e.code === 'KeyP') && (this.mode === 'driving' || this.mode === 'countdown' || this.mode === 'paused')) this.togglePause();
     });
 
-    window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
-    });
-
-    window.addEventListener('beforeunload', () => {
-      this.saveDriveProgress();
-    });
-
+    window.addEventListener('keyup', (e) => { this.keys.delete(e.code); });
+    window.addEventListener('beforeunload', () => this.saveDriveProgress());
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
-      this.deferredInstallPrompt = e as Event & {
-        prompt: () => Promise<void>;
-        userChoice: Promise<{ outcome: string }>;
-      };
+      this.deferredInstallPrompt = e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
     });
   }
 
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.saveDriveProgress();
+    this.disposeCityWorld();
+    this.cityTextures?.dispose();
     this.streamer.dispose();
     this.traffic.dispose();
     this.rivals.dispose();
+    this.pickups.dispose();
     this.vehicleLoader.disposeRig(this.vehicleRig);
     this.envLoader.dispose();
     this.textures.dispose();

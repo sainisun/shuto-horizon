@@ -1,4 +1,6 @@
 export type HighwayId = 'shuto' | 'wangan' | 'hakone' | 'green_valley' | 'desert_hot' | 'alpine_snow' | 'osaka';
+export type CityMapId = 'tokyo_city' | 'jaipur_city';
+export type SteeringMode = 'buttons' | 'tilt' | 'wheel';
 export type CarId =
   | 'veyra_w16'
   | 'korsara_v12'
@@ -12,10 +14,20 @@ export type CarArchetype = 'hyper_curve' | 'wedge_v12' | 'track_gt' | 'jdm_coupe
 export type WeatherMode = 'day' | 'sunset' | 'hot_sunny' | 'snow' | 'night' | 'night_rain';
 export type TrafficDensity = 'empty' | 'light' | 'medium' | 'heavy';
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
-export type CameraMode = 'chase_near' | 'chase_far' | 'bumper' | 'cockpit';
+export type CameraMode = 'chase_near' | 'chase_far' | 'bumper' | 'cockpit' | 'look_back';
 export type PaintFinish = 'metallic' | 'matte' | 'pearlescent';
+export type SpoilerStyle = 'default' | 'gt_wing' | 'ducktail' | 'none';
+export type GarageBackdrop = 'studio' | 'rooftop' | 'daylight';
+export type LanguageCode = 'en' | 'hi';
 export type GameMode = 'garage' | 'countdown' | 'driving' | 'paused' | 'finished' | 'wrecked';
-export type PlayMode = 'race' | 'freeroam';
+export type PlayMode = 'race' | 'time_attack' | 'knockout' | 'freeroam' | 'tokyo_city' | 'jaipur_city';
+
+export interface CarUpgrades {
+  engine: number; // 1..5
+  nitro: number;  // 1..5
+  grip: number;   // 1..5
+  armor: number;  // 1..5
+}
 
 export interface TorquePoint {
   rpm: number;
@@ -39,7 +51,7 @@ export interface CarSpec {
   brand: string;
   archetype: CarArchetype;
   subtitle: string;
-  priceCredits: number; // 0 = unlocked from start
+  priceCredits: number;
   drivetrain: 'AWD' | 'RWD' | 'FWD';
   isElectric: boolean;
   massKg: number;
@@ -106,7 +118,16 @@ export interface HighwayConfig {
   lampColor: string;
   lampSpacing: number;
   fogDensityScale: number;
-  rampIntervalChunks: number; // speed breakers / jump ramps spacing
+  rampIntervalChunks: number;
+}
+
+export interface MissionDef {
+  id: string;
+  labelEn: string;
+  labelHi: string;
+  kind: 'top_speed' | 'near_miss' | 'jump_dist' | 'low_damage' | 'coins' | 'takedown' | 'win';
+  target: number;
+  rewardCredits: number;
 }
 
 export interface LevelConfig {
@@ -116,32 +137,52 @@ export interface LevelConfig {
   highwayId: HighwayId;
   weather: WeatherMode;
   distanceKm: number;
+  targetTimeSec: number;
   rivalCount: number;
-  rivalSkillMin: number; // 0.55..1.02
+  rivalSkillMin: number;
   rivalSkillMax: number;
   trafficDensity: TrafficDensity;
   rewardCredits: number;
   rampDensity: 'normal' | 'high';
   description: string;
+  missions: MissionDef[];
+}
+
+export interface MissionProgressResult {
+  id: string;
+  label: string;
+  done: boolean;
+  reward: number;
 }
 
 export interface RaceResultSummary {
+  playMode: PlayMode;
   level: number;
   levelName: string;
   position: number;
   totalRacers: number;
   timeSeconds: number;
+  targetTimeSec: number;
   peakSpeedKmh: number;
   bestJumpM: number;
+  nearMissCount: number;
+  takedowns: number;
+  coinsCollected: number;
   damagePct: number;
-  stars: number; // 0..3
+  stars: number;
   baseReward: number;
   positionBonus: number;
   jumpBonus: number;
   cleanBonus: number;
+  nearMissBonus: number;
+  takedownBonus: number;
+  coinBonus: number;
+  missionBonus: number;
+  missions: MissionProgressResult[];
   totalReward: number;
   unlockedNextLevel: boolean;
   newRecord: boolean;
+  newAchievements: string[];
 }
 
 export interface WeatherConfig {
@@ -192,30 +233,63 @@ export interface PaintSelection {
   finish: PaintFinish;
   caliperColor: string;
   wheelTint: string;
+  underglowColor: string; // '' = off
+  windowTint: number;     // 0.35..0.95
+  spoilerStyle: SpoilerStyle;
+  racingStripe: boolean;
+}
+
+export interface AchievementDef {
+  id: string;
+  titleEn: string;
+  titleHi: string;
+  descEn: string;
+  descHi: string;
+  rewardCredits: number;
+  icon: string;
 }
 
 export interface SaveData {
   lifetimeDistanceKm: number;
   credits: number;
   unlockedCars: CarId[];
-  unlockedLevel: number; // 1..10
-  selectedLevel: number; // 1..10
+  carUpgrades: Partial<Record<CarId, CarUpgrades>>;
+  unlockedLevel: number;
+  selectedLevel: number;
   playMode: PlayMode;
   levelBestStars: Record<number, number>;
   levelBestTimes: Record<number, number>;
+  completedMissions: string[];
+  unlockedAchievements: string[];
   totalWins: number;
+  totalTakedowns: number;
+  totalCoins: number;
   bestJumpM: number;
   perHighwayTopSpeed: Record<HighwayId, number>;
   bestNearMissStreak: number;
   selectedCar: CarId;
   selectedHighway: HighwayId;
   carPaints: Partial<Record<CarId, PaintSelection>>;
+  garageBackdrop: GarageBackdrop;
   weather: WeatherMode;
   trafficDensity: TrafficDensity;
   quality: QualityPreset;
   volume: number;
   muted: boolean;
+  musicEnabled: boolean;
+  hapticsEnabled: boolean;
+  steerSensitivity: number; // 0.5..1.6
+  steeringMode: SteeringMode;
   manualTransmission: boolean;
+  language: LanguageCode;
+}
+
+export interface RaceMarkerDot {
+  id: string;
+  frac: number; // 0..1
+  color: string;
+  isPlayer: boolean;
+  eliminated?: boolean;
 }
 
 export interface TelemetrySnapshot {
@@ -227,23 +301,31 @@ export interface TelemetrySnapshot {
   throttle: number;
   brake: number;
   steerAngle: number;
-  nitro: number; // 0..1
+  nitro: number;
   nitroActive: boolean;
   drifting: boolean;
+  slipstreaming: boolean;
   slipAngle: number;
   airborne: boolean;
   airHeightM: number;
   lastJumpM: number;
   jumpToastTimer: number;
+  alertText: string;
+  alertKind: 'info' | 'gold' | 'cyan' | 'red' | 'green';
+  alertTimer: number;
   inTunnel: boolean;
   headlightsOn: boolean;
   distanceKm: number;
   elapsedSeconds: number;
+  timeRemainingSec: number;
+  knockoutTimerSec: number;
   peakSpeedKmh: number;
   nearMissCount: number;
   nearMissStreak: number;
   nearMissTimer: number;
   lastNearMissBonus: number;
+  takedowns: number;
+  coinsCollected: number;
   manualMode: boolean;
   fps: number;
   damagePct: number;
@@ -254,22 +336,31 @@ export interface TelemetrySnapshot {
   highwayRegion: string;
   carName: string;
   playMode: PlayMode;
+  cityZone?: string;
+  signalState?: 'red' | 'yellow' | 'green' | null;
   levelNumber: number;
   levelName: string;
   raceDistanceKm: number;
   racePosition: number;
   totalRacers: number;
-  countdownVal: number; // 3,2,1,0(GO),-1(none)
+  leaderGapM: number; // + ahead of player, - player leads
+  raceDots: RaceMarkerDot[];
+  countdownVal: number;
+  perfectStartWindow: boolean;
   credits: number;
   weatherLabel: string;
+  musicEnabled: boolean;
+  language: LanguageCode;
 }
 
 export interface InputState {
   throttle: number;
   brake: number;
-  steer: number; // -1 left, +1 right
+  steer: number;
   handbrake: boolean;
   nitro: boolean;
+  horn: boolean;
+  lookBack: boolean;
   shiftUpPressed: boolean;
   shiftDownPressed: boolean;
 }

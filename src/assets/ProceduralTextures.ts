@@ -61,6 +61,9 @@ export class ProceduralTextures {
   private guardrailSet: PBRTextureSet | null = null;
   private tunnelTileSet: PBRTextureSet | null = null;
   private buildingWindowSet: PBRTextureSet | null = null;
+  private buildingFacadeSets: PBRTextureSet[] | null = null;
+  private terrainCache = new Map<string, PBRTextureSet>();
+  private lightPoolTex: THREE.CanvasTexture | null = null;
   private signCache = new Map<string, THREE.CanvasTexture>();
   private billboardTextures: THREE.CanvasTexture[] | null = null;
   private maxAniso: number;
@@ -565,6 +568,153 @@ export class ProceduralTextures {
     return this.billboardTextures;
   }
 
+  public getTerrainTextures(kind: 'grass' | 'snow' | 'sand'): PBRTextureSet {
+    const existing = this.terrainCache.get(kind);
+    if (existing) return existing;
+
+    const w = 256;
+    const h = 256;
+    const [aC, aCtx] = createCanvas(w, h);
+    const [rC, rCtx] = createCanvas(w, h);
+    const aImg = aCtx.createImageData(w, h);
+    const rImg = rCtx.createImageData(w, h);
+    const heights = new Float32Array(w * h);
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const v = y / h;
+        const n1 = hash2d(x * 0.4, y * 0.4);
+        const n2 = hash2d(Math.floor(x / 4), Math.floor(y / 4));
+        const wave = Math.sin(u * Math.PI * 10 + Math.cos(v * Math.PI * 4) * 1.4) * 0.5 + 0.5;
+        const idx = (y * w + x) * 4;
+
+        if (kind === 'grass') {
+          const patch = n2 * 0.55 + wave * 0.45;
+          aImg.data[idx] = Math.round(34 + patch * 32 + (n1 - 0.5) * 18);
+          aImg.data[idx + 1] = Math.round(82 + patch * 48 + (n1 - 0.5) * 24);
+          aImg.data[idx + 2] = Math.round(36 + patch * 22 + (n1 - 0.5) * 14);
+          rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = Math.round(218 + (n1 - 0.5) * 30);
+          heights[y * w + x] = patch * 0.65 + n1 * 0.35;
+        } else if (kind === 'snow') {
+          const drift = wave * 0.5 + n2 * 0.5;
+          const sparkle = n1 > 0.985 ? 25 : 0;
+          aImg.data[idx] = Math.min(255, Math.round(216 + drift * 28 + sparkle));
+          aImg.data[idx + 1] = Math.min(255, Math.round(226 + drift * 24 + sparkle));
+          aImg.data[idx + 2] = Math.min(255, Math.round(240 + drift * 15 + sparkle));
+          const rv = sparkle > 0 ? 45 : Math.round(168 + drift * 40);
+          rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+          heights[y * w + x] = drift * 0.8 + n1 * 0.2;
+        } else {
+          // Wind-rippled desert sand
+          const ripple = Math.sin(v * Math.PI * 18 + Math.sin(u * Math.PI * 4) * 1.8) * 0.5 + 0.5;
+          aImg.data[idx] = Math.round(198 + ripple * 28 + (n1 - 0.5) * 16);
+          aImg.data[idx + 1] = Math.round(150 + ripple * 24 + (n1 - 0.5) * 14);
+          aImg.data[idx + 2] = Math.round(98 + ripple * 18 + (n1 - 0.5) * 10);
+          rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = Math.round(224 + (n1 - 0.5) * 20);
+          heights[y * w + x] = ripple * 0.72 + n1 * 0.28;
+        }
+        aImg.data[idx + 3] = 255;
+        rImg.data[idx + 3] = 255;
+      }
+    }
+    aCtx.putImageData(aImg, 0, 0);
+    rCtx.putImageData(rImg, 0, 0);
+
+    const map = new THREE.CanvasTexture(aC);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(3, 3);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAniso;
+
+    const roughnessMap = new THREE.CanvasTexture(rC);
+    roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.repeat.set(3, 3);
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, kind === 'sand' ? 2.2 : 1.5);
+    normalMap.repeat.set(3, 3);
+
+    const set: PBRTextureSet = { map, normalMap, roughnessMap };
+    this.terrainCache.set(kind, set);
+    return set;
+  }
+
+  public getBuildingFacadeSets(): PBRTextureSet[] {
+    if (this.buildingFacadeSets) return this.buildingFacadeSets;
+    const base = this.getBuildingWindowTextures();
+    const styles = [
+      { wall: '#1b2838', lit: ['#9be7ff', '#d8f4ff', '#65c4ff'], cols: 16, rows: 24 }, // Sleek glass skyscraper
+      { wall: '#282220', lit: ['#ffdfad', '#ffc37a', '#fff1d6'], cols: 8, rows: 16 },  // Warm residential tower
+      { wall: '#202630', lit: ['#ffffff', '#ffd6a5', '#bde0fe'], cols: 12, rows: 20 }, // Mixed office facade
+    ];
+
+    this.buildingFacadeSets = [base, ...styles.map((st) => {
+      const w = 256;
+      const h = 256;
+      const [aC, aCtx] = createCanvas(w, h);
+      const [eC, eCtx] = createCanvas(w, h);
+      const [rC, rCtx] = createCanvas(w, h);
+      aCtx.fillStyle = st.wall;
+      aCtx.fillRect(0, 0, w, h);
+      eCtx.fillStyle = '#000000';
+      eCtx.fillRect(0, 0, w, h);
+      rCtx.fillStyle = '#484848';
+      rCtx.fillRect(0, 0, w, h);
+      const cw = w / st.cols;
+      const ch = h / st.rows;
+      for (let ry = 0; ry < st.rows; ry++) {
+        for (let cx = 0; cx < st.cols; cx++) {
+          const rnd = hash2d(cx * 2.3 + st.cols, ry * 3.1 + st.rows);
+          const px = cx * cw + 2;
+          const py = ry * ch + 2;
+          const pw = Math.max(2, cw - 4);
+          const ph = Math.max(2, ch - 4);
+          const lit = rnd < 0.42;
+          aCtx.fillStyle = lit ? '#465d78' : '#10161f';
+          aCtx.fillRect(px, py, pw, ph);
+          rCtx.fillStyle = '#181818';
+          rCtx.fillRect(px, py, pw, ph);
+          if (lit) {
+            eCtx.fillStyle = st.lit[Math.floor(rnd * 10) % st.lit.length];
+            eCtx.globalAlpha = 0.55 + hash2d(ry, cx) * 0.4;
+            eCtx.fillRect(px, py, pw, ph);
+            eCtx.globalAlpha = 1;
+          }
+        }
+      }
+      const map = new THREE.CanvasTexture(aC);
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.colorSpace = THREE.SRGBColorSpace;
+      const emissiveMap = new THREE.CanvasTexture(eC);
+      emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
+      emissiveMap.colorSpace = THREE.SRGBColorSpace;
+      const roughnessMap = new THREE.CanvasTexture(rC);
+      roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+      roughnessMap.colorSpace = THREE.NoColorSpace;
+      return { map, emissiveMap, roughnessMap, normalMap: base.normalMap };
+    })];
+    return this.buildingFacadeSets;
+  }
+
+  public getLightPoolTexture(): THREE.CanvasTexture {
+    if (this.lightPoolTex) return this.lightPoolTex;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(255, 224, 168, 0.55)');
+    grad.addColorStop(0.45, 'rgba(255, 198, 128, 0.18)');
+    grad.addColorStop(1, 'rgba(255, 180, 90, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.lightPoolTex = tex;
+    return tex;
+  }
+
   public dispose(): void {
     const disposeSet = (s: PBRTextureSet | null) => {
       if (!s) return;
@@ -575,10 +725,14 @@ export class ProceduralTextures {
     };
     this.asphaltCache.forEach(disposeSet);
     this.asphaltCache.clear();
+    this.terrainCache.forEach(disposeSet);
+    this.terrainCache.clear();
     disposeSet(this.concreteSet);
     disposeSet(this.guardrailSet);
     disposeSet(this.tunnelTileSet);
     disposeSet(this.buildingWindowSet);
+    this.buildingFacadeSets?.forEach((s, i) => { if (i > 0) disposeSet(s); });
+    this.lightPoolTex?.dispose();
     this.signCache.forEach((t) => t.dispose());
     this.signCache.clear();
     this.billboardTextures?.forEach((t) => t.dispose());

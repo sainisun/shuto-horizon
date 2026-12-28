@@ -328,6 +328,124 @@ export class AudioEngine {
     src.stop(now + 0.36);
   }
 
+  private musicEnabled = true;
+  private musicTimer = 0;
+  private musicStep = 0;
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicEnabled = enabled;
+  }
+
+  public tickMusic(dt: number, drivingActive: boolean, nitroActive: boolean): void {
+    if (!this.initialized || !this.ctx || !this.dryGain || this.muted || !this.musicEnabled || !drivingActive) return;
+    const stepDur = nitroActive ? 0.145 : 0.175;
+    this.musicTimer += dt;
+    if (this.musicTimer < stepDur) return;
+    this.musicTimer -= stepDur;
+
+    const now = this.ctx.currentTime;
+    const bassNotes = [55, 55, 65.4, 55, 49, 49, 58.2, 65.4];
+    const arpNotes = [220, 261.6, 329.6, 392, 220, 293.6, 329.6, 440];
+    const step = this.musicStep % 8;
+    this.musicStep++;
+
+    // Subtle driving bass pulse
+    if (step % 2 === 0) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(bassNotes[step], now);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.055, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + stepDur * 0.9);
+      osc.connect(g);
+      g.connect(this.dryGain);
+      osc.start(now);
+      osc.stop(now + stepDur);
+    }
+
+    // Soft synthwave arp pluck
+    const arp = this.ctx.createOscillator();
+    arp.type = 'sine';
+    arp.frequency.setValueAtTime(arpNotes[step] * (nitroActive ? 1.122 : 1.0), now);
+    const ag = this.ctx.createGain();
+    ag.gain.setValueAtTime(0.022, now);
+    ag.gain.exponentialRampToValueAtTime(0.001, now + stepDur * 0.72);
+    arp.connect(ag);
+    ag.connect(this.dryGain);
+    arp.start(now);
+    arp.stop(now + stepDur);
+  }
+
+  public playTone(freq: number, dur = 0.16, type: OscillatorType = 'triangle', gainAmt = 0.16, slideTo?: number): void {
+    if (!this.initialized || !this.ctx || !this.dryGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gainAmt, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(g);
+    g.connect(this.dryGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  public playCountdownBeep(isGo: boolean): void {
+    if (isGo) {
+      this.playTone(880, 0.34, 'triangle', 0.22);
+      this.playTone(1320, 0.38, 'sine', 0.14);
+    } else {
+      this.playTone(440, 0.18, 'triangle', 0.18);
+    }
+  }
+
+  public playNearMissChime(streak: number): void {
+    const base = 520 + Math.min(6, streak) * 70;
+    this.playTone(base, 0.16, 'sine', 0.14, base * 1.4);
+  }
+
+  public playCoin(): void {
+    this.playTone(980, 0.10, 'sine', 0.12);
+    setTimeout(() => this.playTone(1480, 0.14, 'sine', 0.11), 55);
+  }
+
+  public playBoostPad(): void {
+    this.playTone(220, 0.36, 'sawtooth', 0.12, 880);
+  }
+
+  public playOvertake(): void {
+    this.playTone(660, 0.14, 'triangle', 0.12, 990);
+  }
+
+  public playTakedown(): void {
+    this.playCollision(0.9);
+    this.playTone(180, 0.34, 'sawtooth', 0.16, 72);
+    this.playTone(580, 0.22, 'triangle', 0.12, 880);
+  }
+
+  public playSpeedCam(): void {
+    this.playTone(1600, 0.09, 'square', 0.09, 900);
+  }
+
+  public playHorn(): void {
+    if (!this.initialized || !this.ctx || !this.dryGain || this.muted) return;
+    this.playTone(392, 0.22, 'sawtooth', 0.10);
+    this.playTone(494, 0.22, 'sawtooth', 0.09);
+  }
+
+  public playGarageRev(): void {
+    this.playTone(110, 0.42, 'sawtooth', 0.14, 340);
+    setTimeout(() => this.playShiftPop(), 400);
+  }
+
+  public playVictoryFanfare(): void {
+    [523, 659, 784, 1046].forEach((f, i) => {
+      setTimeout(() => this.playTone(f, 0.32, 'triangle', 0.16), i * 115);
+    });
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

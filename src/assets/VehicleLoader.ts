@@ -17,6 +17,9 @@ export interface VehicleRig {
   bodyMesh: THREE.Mesh | null;
   bodyOrigPositions: Float32Array | null;
   wingGroup: THREE.Group | null;
+  stripeGroup: THREE.Group | null;
+  underglowMesh: THREE.Mesh | null;
+  glassMaterial: THREE.MeshPhysicalMaterial | null;
   scrapeDecals: THREE.Mesh[];
   damage: DamageZones;
   bodyMaterials: THREE.MeshPhysicalMaterial[];
@@ -211,6 +214,10 @@ export class VehicleLoader {
           finish: spec.defaultFinish,
           caliperColor: spec.defaultCaliper,
           wheelTint: spec.defaultWheelTint,
+          underglowColor: '',
+          windowTint: 0.86,
+          spoilerStyle: 'default',
+          racingStripe: spec.archetype === 'muscle_gt',
         });
         return rig;
       } catch (err) {
@@ -224,6 +231,10 @@ export class VehicleLoader {
       finish: spec.defaultFinish,
       caliperColor: spec.defaultCaliper,
       wheelTint: spec.defaultWheelTint,
+      underglowColor: '',
+      windowTint: 0.86,
+      spoilerStyle: 'default',
+      racingStripe: spec.archetype === 'muscle_gt',
     });
     return rig;
   }
@@ -278,6 +289,9 @@ export class VehicleLoader {
       bodyMesh: null,
       bodyOrigPositions: null,
       wingGroup: null,
+      stripeGroup: null,
+      underglowMesh: null,
+      glassMaterial: null,
       scrapeDecals: [],
       damage: { front: 0, rear: 0, left: 0, right: 0, total: 0 },
       bodyMaterials,
@@ -841,12 +855,40 @@ export class VehicleLoader {
     contactShadow.position.y = 0.025;
     root.add(contactShadow);
 
+    // Neon Underglow ground aura mesh (toggled via garage customization!)
+    const underglowMat = new THREE.MeshBasicMaterial({
+      map: this.shadowTex,
+      color: '#00d4ff',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const underglowMesh = new THREE.Mesh(new THREE.PlaneGeometry(W * 1.65, L * 1.32), underglowMat);
+    underglowMesh.rotation.x = -Math.PI / 2;
+    underglowMesh.position.y = 0.032;
+    underglowMesh.visible = false;
+    root.add(underglowMesh);
+
+    // Toggleable dual racing stripe group
+    const stripeGroup = new THREE.Group();
+    for (const sx of [-0.18, 0.18]) {
+      const sMesh = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.022, L * 0.90), darkTwoToneMat);
+      sMesh.position.set(sx, deckH + 0.012, 0);
+      stripeGroup.add(sMesh);
+    }
+    stripeGroup.visible = isMuscle;
+    bodyGroup.add(stripeGroup);
+
     return {
       root,
       bodyGroup,
       bodyMesh,
       bodyOrigPositions,
       wingGroup,
+      stripeGroup,
+      underglowMesh,
+      glassMaterial: glassMat,
       scrapeDecals,
       damage: { front: 0, rear: 0, left: 0, right: 0, total: 0 },
       bodyMaterials: [bodyMat],
@@ -977,6 +1019,30 @@ export class VehicleLoader {
     }
     for (const m of rig.caliperMaterials) m.color.set(paint.caliperColor);
     for (const m of rig.wheelMaterials) m.color.set(paint.wheelTint);
+    if (rig.underglowMesh) {
+      const hasGlow = Boolean(paint.underglowColor);
+      rig.underglowMesh.visible = hasGlow;
+      if (hasGlow) {
+        (rig.underglowMesh.material as THREE.MeshBasicMaterial).color.set(paint.underglowColor);
+      }
+    }
+    if (rig.glassMaterial) {
+      rig.glassMaterial.opacity = Math.max(0.35, Math.min(0.96, paint.windowTint ?? 0.86));
+      rig.glassMaterial.needsUpdate = true;
+    }
+    if (rig.stripeGroup) {
+      rig.stripeGroup.visible = Boolean(paint.racingStripe);
+    }
+    if (rig.wingGroup) {
+      if (paint.spoilerStyle === 'none') {
+        rig.wingGroup.visible = false;
+      } else {
+        rig.wingGroup.visible = true;
+        const sy = paint.spoilerStyle === 'gt_wing' ? 1.18 : paint.spoilerStyle === 'ducktail' ? 0.65 : 1.0;
+        const sx = paint.spoilerStyle === 'gt_wing' ? 1.12 : paint.spoilerStyle === 'ducktail' ? 0.88 : 1.0;
+        rig.wingGroup.scale.set(sx, sy, 1.0);
+      }
+    }
   }
 
   public setLightsState(rig: VehicleRig, headlightsOn: boolean, braking: boolean, isNight: boolean): void {
