@@ -214,52 +214,57 @@ button {
 .hud-icon-btn.accent { background: rgba(245, 158, 11, 0.22); border-color: var(--accent-amber); color: var(--accent-amber); }
 .hud-icon-btn.active { border-color: var(--accent-amber); color: var(--accent-amber); }
 
-/* Center Non-Blocking Alerts */
+/* Center Non-Blocking Alerts (anchored high above the horizon & car) */
 .hud-center-alerts {
   position: absolute;
-  top: 22%;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  max-width: min(46vw, 420px);
+  z-index: 6;
   pointer-events: none;
 }
 
 .countdown-banner {
+  display: none;
   font-family: var(--font-display);
   font-size: clamp(3rem, 9vw, 5.2rem);
   font-weight: 700;
   font-style: italic;
+  line-height: 1;
   color: #fff;
   text-shadow: 0 8px 28px rgba(0, 0, 0, 0.75);
   opacity: 0;
   transform: scale(0.8);
   transition: opacity 0.14s ease, transform 0.14s ease;
 }
-.countdown-banner.visible { opacity: 1; transform: scale(1); }
+.countdown-banner.visible { display: block; margin-top: 6vh; opacity: 1; transform: scale(1); }
 .countdown-banner.go { color: var(--accent-green); }
 
 .jump-toast, .near-miss-toast {
+  display: none;
+  align-items: center;
+  gap: 8px;
   background: rgba(10, 16, 26, 0.88);
   backdrop-filter: blur(10px);
   border-radius: 999px;
-  padding: 6px 16px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  padding: 5px 14px;
+  white-space: nowrap;
   opacity: 0;
   transform: translateY(-6px);
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .jump-toast { border: 1px solid var(--accent-cyan); }
 .near-miss-toast { border: 1px solid var(--accent-amber); }
-.jump-toast.visible, .near-miss-toast.visible { opacity: 1; transform: translateY(0); }
-.jump-label { font-family: var(--font-display); font-size: 0.76rem; font-weight: 700; color: var(--accent-cyan); letter-spacing: 0.09em; }
-.jump-dist { font-family: var(--font-mono); font-size: 0.92rem; font-weight: 700; color: #fff; }
-.near-miss-title { font-family: var(--font-display); font-weight: 700; font-size: 0.76rem; letter-spacing: 0.09em; color: var(--accent-amber); }
-.near-miss-streak { font-family: var(--font-mono); font-size: 0.84rem; font-weight: 700; color: #fff; }
+.jump-toast.visible, .near-miss-toast.visible { display: inline-flex; opacity: 1; transform: translateY(0); }
+.jump-label { font-family: var(--font-display); font-size: 0.74rem; font-weight: 700; color: var(--accent-cyan); letter-spacing: 0.08em; }
+.jump-dist { font-family: var(--font-mono); font-size: 0.86rem; font-weight: 700; color: #fff; }
+.near-miss-title { font-family: var(--font-display); font-weight: 700; font-size: 0.74rem; letter-spacing: 0.08em; color: var(--accent-amber); }
+.near-miss-streak { font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700; color: #fff; }
 
 /* Bottom Row */
 .hud-bottom-row {
@@ -669,11 +674,20 @@ button {
   .garage-mid { align-items: flex-end; }
   .garage-panel.compact-hub { width: 100%; max-height: 54vh; }
   .garage-footer { flex-direction: column; align-items: stretch; }
+  .hud-center-alerts { top: 112px; max-width: 92vw; }
   .drive-cta-btn { width: 100%; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   .hud-bottom-row { margin-bottom: 0; justify-content: center; }
-  .hud-cluster { position: fixed; right: 50%; transform: translateX(50%); bottom: 8px; width: 148px; padding: 6px 10px; }
+  .hud-cluster { position: fixed; right: 50%; transform: translateX(50%); bottom: 6px; width: 136px; padding: 4px 8px 6px; }
+  .fps-pill { top: 4px; right: 6px; font-size: 0.5rem; padding: 1px 4px; border: none; background: transparent; color: rgba(244, 247, 251, 0.72); }
+  .hud-center-alerts { top: 8px; left: 55%; max-width: 34vw; gap: 4px; }
+  .countdown-banner.visible { margin-top: 4px; font-size: clamp(2.1rem, 7vw, 3.2rem); }
+  .event-banner { font-size: 0.74rem; padding: 3px 11px; letter-spacing: 0.06em; }
+  .jump-toast, .near-miss-toast { padding: 3px 10px; gap: 5px; }
+  .jump-label, .near-miss-title { font-size: 0.64rem; }
+  .jump-dist, .near-miss-streak { font-size: 0.7rem; }
+  .near-miss-toast .hud-stat-label { font-size: 0.6rem; }
   .garage-panel.compact-hub { max-height: 68vh; width: min(390px, 56vw); }
 }
 
@@ -691,19 +705,22 @@ button {
 .race-dot.player { width: 10px; height: 10px; border: 2px solid #f59e0b; z-index: 3; }
 
 .event-banner {
+  display: none;
+  align-items: center;
   font-family: var(--font-display);
-  font-size: 1.05rem;
+  font-size: 0.9rem;
   font-weight: 700;
   letter-spacing: 0.08em;
-  padding: 6px 18px;
+  padding: 5px 14px;
   border-radius: 999px;
   background: rgba(10, 14, 22, 0.88);
   border: 1px solid var(--border-strong);
+  white-space: nowrap;
   opacity: 0;
   transform: translateY(-6px) scale(0.95);
   transition: opacity 0.16s ease, transform 0.16s ease;
 }
-.event-banner.visible { opacity: 1; transform: translateY(0) scale(1); }
+.event-banner.visible { display: inline-flex; opacity: 1; transform: translateY(0) scale(1); }
 .event-banner.gold { border-color: #fbbf24; color: #fde047; }
 .event-banner.cyan { border-color: #22d3ee; color: #a5f3fc; }
 .event-banner.green { border-color: #22c55e; color: #86efac; }
@@ -759,6 +776,13 @@ button {
   .rpm-arc-svg { height: 64px; margin-bottom: -36px; }
   .arc-readout .speed-digits { font-size: 1.75rem; }
   .hud-mini-bar.wide .mini-track.gap-strip { width: 76px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .hud-cluster.arc-cluster { width: 132px; padding: 4px 8px 6px; }
+  .rpm-arc-svg { height: 50px; margin-bottom: -30px; }
+  .arc-readout .speed-digits { font-size: 1.5rem; }
+  .arc-meta .gear-badge { font-size: 0.85rem; }
+  .nitro-row { margin-top: 4px; }
 }
 
 /* ===========================
