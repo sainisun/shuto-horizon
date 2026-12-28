@@ -1,11 +1,13 @@
 {
+  "id": "./",
   "name": "SHUTO HORIZON — 3D Supercar Racing",
   "short_name": "Shuto Horizon",
-  "description": "3D highway racing game with 10 racing levels, 8 original supercars, car tuning upgrades, 7 biomes & weather modes, jump ramps, and real crash damage.",
+  "description": "3D highway & city racing game featuring Tokyo City, Jaipur City, 10 levels, 8 original supercars, tuning upgrades, and 3-mode steering.",
   "start_url": "./",
   "scope": "./",
-  "display": "fullscreen",
-  "orientation": "landscape",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
   "background_color": "#060910",
   "theme_color": "#060910",
   "categories": ["games", "racing"],
@@ -14,13 +16,25 @@
       "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
