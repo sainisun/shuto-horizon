@@ -214,17 +214,17 @@ button {
 .hud-icon-btn.accent { background: rgba(245, 158, 11, 0.22); border-color: var(--accent-amber); color: var(--accent-amber); }
 .hud-icon-btn.active { border-color: var(--accent-amber); color: var(--accent-amber); }
 
-/* Center Non-Blocking Alerts (anchored high above the horizon & car) */
+/* Center Non-Blocking Alerts (anchored cleanly below top toolbar) */
 .hud-center-alerts {
   position: absolute;
-  top: 14px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  max-width: min(46vw, 420px);
+  max-width: min(56vw, 440px);
   z-index: 6;
   pointer-events: none;
 }
@@ -681,7 +681,7 @@ button {
   .hud-bottom-row { margin-bottom: 0; justify-content: center; }
   .hud-cluster { position: fixed; right: 50%; transform: translateX(50%); bottom: 6px; width: 136px; padding: 4px 8px 6px; }
   .fps-pill { top: 4px; right: 6px; font-size: 0.5rem; padding: 1px 4px; border: none; background: transparent; color: rgba(244, 247, 251, 0.72); }
-  .hud-center-alerts { top: 8px; left: 55%; max-width: 34vw; gap: 4px; }
+  .hud-center-alerts { top: 48px; left: 50%; max-width: 52vw; gap: 4px; }
   .countdown-banner.visible { margin-top: 4px; font-size: clamp(2.1rem, 7vw, 3.2rem); }
   .event-banner { font-size: 0.74rem; padding: 3px 11px; letter-spacing: 0.06em; }
   .jump-toast, .near-miss-toast { padding: 3px 10px; gap: 5px; }

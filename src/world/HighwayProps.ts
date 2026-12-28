@@ -82,8 +82,12 @@ function buildDisplacedMountainGeo(kind: 'green' | 'snow' | 'desert'): THREE.Buf
     if (kind === 'desert' && hNorm > 0.72) {
       // Terracotta flat-topped canyon mesa stratification!
       y = 43 * 0.44 + (hNorm - 0.72) * 6.0;
-    } else if (hNorm > 0.85) {
-      y += (hash(i * 2.9) - 0.5) * 3.5;
+    } else if (hNorm > 0.82) {
+      // Natural rounded rocky ridges instead of needle-sharp cone tips
+      const t = (hNorm - 0.82) / 0.18;
+      y -= t * 9.5;
+      x *= 1 + t * 0.55;
+      z *= 1 + t * 0.55;
     }
     pos.setXYZ(i, x, y, z);
 
@@ -181,6 +185,7 @@ export class BiomeAssetPalette {
     const grassTex = textures.getTerrainTextures('grass');
     const snowTex = textures.getTerrainTextures('snow');
     const sandTex = textures.getTerrainTextures('sand');
+    const rockTex = textures.getTerrainTextures('rock');
 
     const sbTex = createHazardStripeTexture('#facc15', '#17191f');
     const rampTex = createHazardStripeTexture('#f97316', '#f8fafc');
@@ -262,8 +267,13 @@ export class BiomeAssetPalette {
 
     this.mountainVertexMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.94,
-      flatShading: true,
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
+      flatShading: false,
     });
 
     this.greenGroundMat = new THREE.MeshStandardMaterial({

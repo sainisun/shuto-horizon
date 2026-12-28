@@ -197,7 +197,7 @@ export class VehicleLoader {
   constructor() {
     this.gltfLoader = new GLTFLoader();
     this.dracoLoader = new DRACOLoader();
-    this.dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+    this.dracoLoader.setDecoderPath('./draco/');
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
     this.shadowTex = createContactShadowTexture();
     this.carbonTex = createCarbonTexture();

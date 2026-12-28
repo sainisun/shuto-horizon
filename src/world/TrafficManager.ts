@@ -1,14 +1,25 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { HighwayConfig } from '../types';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
 import type { SplineRoad } from '../world/SplineRoad';
 
 export type TrafficKind = 'truck' | 'tanker' | 'suv' | 'sedan' | 'bus' | 'police' | 'ambulance' | 'bike';
 
+const TRAFFIC_GLB_MAP: Partial<Record<TrafficKind, { file: string; rotY: number }>> = {
+  sedan: { file: 'sedan.glb', rotY: Math.PI },
+  suv: { file: 'suv.glb', rotY: Math.PI },
+  truck: { file: 'box_truck.glb', rotY: 0 },
+  tanker: { file: 'tanker.glb', rotY: 0 },
+  bus: { file: 'bus.glb', rotY: Math.PI },
+  police: { file: 'police.glb', rotY: Math.PI },
+};
+
 export interface TrafficVehicle {
   id: number;
   kind: TrafficKind;
   group: THREE.Group;
+  proceduralGroup: THREE.Group;
   brakeMat: THREE.MeshStandardMaterial;
   tailPoolMat: THREE.MeshBasicMaterial;
   leftSignalMat: THREE.MeshBasicMaterial;
@@ -118,6 +129,74 @@ export class TrafficManager {
       this.pool.push(v);
       this.root.add(v.group);
     }
+
+    this.loadTrafficGLBs();
+  }
+
+  private loadTrafficGLBs(): void {
+    const loader = new GLTFLoader();
+    (Object.entries(TRAFFIC_GLB_MAP) as Array<[TrafficKind, { file: string; rotY: number }]>).forEach(([kind, cfg]) => {
+      const spec = KIND_SPECS[kind];
+      loader.load(
+        `./models/traffic/${cfg.file}`,
+        (gltf) => {
+          const model = gltf.scene;
+          model.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const m of mats) {
+                if (m instanceof THREE.MeshStandardMaterial) {
+                  m.envMapIntensity = 1.45;
+                  m.needsUpdate = true;
+                }
+              }
+            }
+          });
+
+          // Normalize orientation, scale proportionally to highway simulator length, center X/Z, sit on Y=0
+          const wrapper = new THREE.Group();
+          model.rotation.y = cfg.rotY;
+          wrapper.add(model);
+          wrapper.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(wrapper);
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          box.getSize(size);
+          box.getCenter(center);
+
+          if (size.z > 0.01 && size.x > 0.01) {
+            const sx = spec.w / size.x;
+            const sy = spec.h / Math.max(0.01, size.y);
+            const sz = spec.l / size.z;
+            // Blend uniform & exact footprint scale so vehicles fill lane realistically without distortion
+            const uni = (sx * 0.35 + sz * 0.65);
+            wrapper.scale.set(
+              THREE.MathUtils.lerp(uni, sx, 0.45),
+              THREE.MathUtils.lerp(uni, sy, 0.55),
+              THREE.MathUtils.lerp(uni, sz, 0.65)
+            );
+            wrapper.position.set(
+              -center.x * wrapper.scale.x,
+              -box.min.y * wrapper.scale.y,
+              -center.z * wrapper.scale.z
+            );
+
+            for (const v of this.pool) {
+              if (v.kind !== kind) continue;
+              const inst = wrapper.clone(true);
+              v.proceduralGroup.visible = false;
+              v.group.add(inst);
+            }
+          }
+        },
+        undefined,
+        () => {
+          // Safe procedural fallback already active
+        }
+      );
+    });
   }
 
   public setConfig(config: HighwayConfig, playerS: number, spline: SplineRoad): void {
@@ -375,6 +454,18 @@ export class TrafficManager {
       }
     }
 
+    // Move procedural body + wheels into proceduralGroup so real GLB meshes swap in cleanly
+    const proceduralGroup = new THREE.Group();
+    const keepOverlay = new Set<THREE.Object3D>();
+    for (const child of group.children) {
+      if (child instanceof THREE.Mesh && (child.material === sirenRedMat || child.material === sirenBlueMat)) {
+        keepOverlay.add(child);
+      }
+    }
+    const toMove = group.children.filter((c) => !keepOverlay.has(c));
+    for (const c of toMove) proceduralGroup.add(c);
+    group.add(proceduralGroup);
+
     // Headlights, Taillights, Wet-Asphalt Tail Reflection Pool, Plates & Turn signals
     if (kind !== 'bike') {
       const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.19), this.plateMat);
@@ -385,7 +476,7 @@ export class TrafficManager {
     const tailPoolMat = new THREE.MeshBasicMaterial({
       map: this.tailPoolTex,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.24,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -413,6 +504,7 @@ export class TrafficManager {
       id,
       kind,
       group,
+      proceduralGroup,
       brakeMat,
       tailPoolMat,
       leftSignalMat,

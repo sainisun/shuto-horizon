@@ -68,7 +68,7 @@ export class GarageScene {
 
     // Crisp recessed light ring around turntable edge
     this.lightRingMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.4, 1.8, 2.2),
+      color: new THREE.Color(0.95, 1.2, 1.55),
     });
     const ring = new THREE.Mesh(new THREE.TorusGeometry(3.52, 0.035, 12, 96), this.lightRingMat);
     ring.rotation.x = Math.PI / 2;
@@ -78,7 +78,7 @@ export class GarageScene {
     // Overhead studio softbox light panels (gives supercar bodywork crisp linear reflections)
     const panelGeo = new THREE.PlaneGeometry(7.2, 0.75);
     const panelMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.1, 2.2, 2.4),
+      color: new THREE.Color(1.25, 1.32, 1.45),
       side: THREE.DoubleSide,
     });
     for (let i = -1; i <= 1; i++) {

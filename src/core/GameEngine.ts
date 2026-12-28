@@ -697,7 +697,12 @@ export class GameEngine {
     this.fxPass.uniforms.uTint.value = tint;
     this.fxPass.uniforms.uSaturation.value = wCfg.isSnow ? 0.96 : wCfg.isHot ? 1.15 : 1.12;
 
-    this.envLoader.applyWeather(this.driveScene, wCfg, qCfg.envMapSize);
+    this.envLoader.applyWeather(this.driveScene, wCfg, qCfg.envMapSize, () => {
+      if (this.mode === 'garage') {
+        this.garageScene.scene.environment = this.driveScene.environment;
+        this.garageScene.scene.environmentIntensity = Math.min(0.9, this.driveScene.environmentIntensity);
+      }
+    });
     if (this.mode === 'garage') this.garageScene.scene.environment = this.driveScene.environment;
     if (this.streamer) this.streamer.setWetness(wCfg.isWet, wCfg.isNight, wCfg.windowGlow);
     this.weatherEffects.setRain(wCfg.isWet, qCfg.rainCount);
@@ -799,6 +804,11 @@ export class GameEngine {
     }
 
     this.renderPass.scene = this.garageScene.scene;
+    this.bloomPass.strength = 0.16;
+    this.bloomPass.threshold = 0.96;
+    this.bloomPass.radius = 0.28;
+    this.renderer.toneMappingExposure = 0.98;
+    this.garageScene.scene.environmentIntensity = Math.min(0.9, this.driveScene.environmentIntensity || 0.9);
     this.garageScene.activate(this.camera, this.driveScene.environment);
   }
 

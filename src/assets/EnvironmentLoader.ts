@@ -2,10 +2,27 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import type { WeatherConfig } from '../types';
 
+interface CachedHDRI {
+  envRT: THREE.WebGLRenderTarget;
+  bgTex: THREE.DataTexture;
+}
+
+const HDRI_TUNING: Record<string, { bg: number; env: number; rotY: number }> = {
+  day: { bg: 0.92, env: 1.05, rotY: 0.6 },
+  hot_sunny: { bg: 0.86, env: 1.08, rotY: 1.2 },
+  snow: { bg: 0.88, env: 1.02, rotY: 0.4 },
+  sunset: { bg: 0.94, env: 1.38, rotY: 2.35 },
+  night: { bg: 0.78, env: 1.55, rotY: 1.65 },
+  night_rain: { bg: 0.56, env: 1.65, rotY: 0.8 },
+};
+
 export class EnvironmentLoader {
   private pmrem: THREE.PMREMGenerator;
   private rgbeLoader = new RGBELoader();
   private currentEnvRT: THREE.WebGLRenderTarget | null = null;
+  private hdriCache = new Map<string, CachedHDRI>();
+  private hdriPending = new Map<string, Promise<CachedHDRI | null>>();
+  private activeWeatherId: string | null = null;
   private skyMesh: THREE.Mesh;
   private skyMaterial: THREE.ShaderMaterial;
 
@@ -144,7 +161,65 @@ export class EnvironmentLoader {
     this.skyMaterial.uniforms.uTime.value = timeSec;
   }
 
-  public applyWeather(scene: THREE.Scene, weather: WeatherConfig, envMapSize = 256): void {
+  private applyCachedHDRI(scene: THREE.Scene, weatherId: string, entry: CachedHDRI): void {
+    const tune = HDRI_TUNING[weatherId] ?? { bg: 0.9, env: 1.15, rotY: 0 };
+    scene.environment = entry.envRT.texture;
+    scene.environmentIntensity = tune.env;
+    scene.background = entry.bgTex;
+    scene.backgroundIntensity = tune.bg;
+    scene.backgroundRotation.set(0, tune.rotY, 0);
+    scene.environmentRotation.set(0, tune.rotY, 0);
+    this.skyMesh.visible = false;
+  }
+
+  private fetchHDRI(weatherId: string): Promise<CachedHDRI | null> {
+    const hit = this.hdriCache.get(weatherId);
+    if (hit) return Promise.resolve(hit);
+    const inflight = this.hdriPending.get(weatherId);
+    if (inflight) return inflight;
+
+    const url = `./hdri/${weatherId}.hdr`;
+    const promise = this.rgbeLoader
+      .loadAsync(url)
+      .then((tex) => {
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        tex.needsUpdate = true;
+        const envRT = this.pmrem.fromEquirectangular(tex);
+        const entry: CachedHDRI = { envRT, bgTex: tex };
+        this.hdriCache.set(weatherId, entry);
+        this.hdriPending.delete(weatherId);
+        return entry;
+      })
+      .catch(() => {
+        this.hdriPending.delete(weatherId);
+        return null;
+      });
+
+    this.hdriPending.set(weatherId, promise);
+    return promise;
+  }
+
+  public applyWeather(
+    scene: THREE.Scene,
+    weather: WeatherConfig,
+    envMapSize = 256,
+    onReady?: () => void
+  ): void {
+    this.activeWeatherId = weather.id;
+
+    // Instant cached real HDRI hit — zero procedural delay!
+    const cached = this.hdriCache.get(weather.id);
+    if (cached) {
+      this.applyCachedHDRI(scene, weather.id, cached);
+      onReady?.();
+      return;
+    }
+
+    // Immediate procedural sky + PMREM fallback while the 1K HDRI loads
+    this.skyMesh.visible = true;
+    scene.backgroundIntensity = 1.0;
+    scene.environmentIntensity = 1.0;
+
     const elev = THREE.MathUtils.degToRad(weather.sunElevation);
     const azim = THREE.MathUtils.degToRad(weather.sunAzimuth);
     const sunDir = new THREE.Vector3(
@@ -203,6 +278,14 @@ export class EnvironmentLoader {
     stripMat.dispose();
     ground.geometry.dispose();
     groundMat.dispose();
+
+    // Load real CC0 Poly Haven 1K HDRI in background and swap cleanly when ready
+    const targetId = weather.id;
+    this.fetchHDRI(targetId).then((entry) => {
+      if (!entry || this.activeWeatherId !== targetId) return;
+      this.applyCachedHDRI(scene, targetId, entry);
+      onReady?.();
+    });
   }
 
   public async loadHDRI(url: string, scene: THREE.Scene): Promise<boolean> {
@@ -213,7 +296,8 @@ export class EnvironmentLoader {
       if (this.currentEnvRT) this.currentEnvRT.dispose();
       this.currentEnvRT = envRT;
       scene.environment = envRT.texture;
-      tex.dispose();
+      scene.background = tex;
+      this.skyMesh.visible = false;
       return true;
     } catch {
       return false;
@@ -222,6 +306,12 @@ export class EnvironmentLoader {
 
   public dispose(): void {
     this.currentEnvRT?.dispose();
+    this.hdriCache.forEach((entry) => {
+      entry.envRT.dispose();
+      entry.bgTex.dispose();
+    });
+    this.hdriCache.clear();
+    this.hdriPending.clear();
     this.pmrem.dispose();
     this.skyMesh.geometry.dispose();
     this.skyMaterial.dispose();

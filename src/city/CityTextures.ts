@@ -45,26 +45,44 @@ export class CityTextures {
   }
 
   private makeAsphalt(base: string, lineColor: string): THREE.CanvasTexture {
-    const [c, ctx] = mkCanvas(256, 256);
+    const [c, ctx] = mkCanvas(512, 512);
+    const drawMarkings = () => {
+      ctx.fillStyle = lineColor;
+      ctx.fillRect(14, 0, 10, 512);
+      ctx.fillRect(488, 0, 10, 512);
+      for (let y = 0; y < 512; y += 128) {
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(248, y + 16, 16, 72);
+      }
+    };
+
     ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 4200; i++) {
-      const x = Math.random() * 256;
-      const y = Math.random() * 256;
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 6500; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
       const b = Math.floor(20 + Math.random() * 28);
       ctx.fillStyle = `rgba(${b + 10},${b + 10},${b + 14},0.28)`;
       ctx.fillRect(x, y, 2, 2);
     }
-    ctx.fillStyle = lineColor;
-    ctx.fillRect(8, 0, 5, 256);
-    ctx.fillRect(243, 0, 5, 256);
-    for (let y = 0; y < 256; y += 64) {
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(124, y + 8, 8, 36);
-    }
+    drawMarkings();
+
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = THREE.SRGBColorSpace;
+
+    // Upgrade in-place with real CC0 photographed asphalt texture when ready
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, 512, 512);
+      ctx.fillStyle = base === '#1c2028' ? 'rgba(12,16,24,0.52)' : 'rgba(54,42,36,0.34)';
+      ctx.fillRect(0, 0, 512, 512);
+      drawMarkings();
+      t.needsUpdate = true;
+    };
+    img.src = './textures/asphalt/color.webp';
+
     return t;
   }
 

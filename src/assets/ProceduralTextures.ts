@@ -2,10 +2,26 @@ import * as THREE from 'three';
 import type { HighwayConfig } from '../types';
 
 export interface PBRTextureSet {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  emissiveMap?: THREE.CanvasTexture;
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  roughnessMap: THREE.Texture;
+  emissiveMap?: THREE.Texture;
+}
+
+const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
+
+function loadPhotoImage(url: string): Promise<HTMLImageElement | null> {
+  const existing = imageCache.get(url);
+  if (existing) return existing;
+  const p = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+  imageCache.set(url, p);
+  return p;
 }
 
 function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -155,64 +171,68 @@ export class ProceduralTextures {
     aCtx.putImageData(aImg, 0, 0);
     rCtx.putImageData(rImg, 0, 0);
 
-    // Subtle longitudinal tarmac seams
-    aCtx.fillStyle = 'rgba(0,0,0,0.28)';
-    aCtx.fillRect(Math.floor(w * shoulderRatio), 0, 3, h);
-    aCtx.fillRect(Math.floor(w * (1 - shoulderRatio)), 0, 3, h);
+    const drawRoadMarkings = () => {
+      // Subtle longitudinal tarmac seams
+      aCtx.fillStyle = 'rgba(0,0,0,0.28)';
+      aCtx.fillRect(Math.floor(w * shoulderRatio), 0, 3, h);
+      aCtx.fillRect(Math.floor(w * (1 - shoulderRatio)), 0, 3, h);
 
-    // Outer solid lines (Japanese highway shoulder markings)
-    const leftEdge = Math.floor(w * shoulderRatio);
-    const rightEdge = Math.floor(w * (1 - shoulderRatio));
-    aCtx.fillStyle = '#e8ecf2';
-    aCtx.fillRect(leftEdge - 7, 0, 10, h);
-    aCtx.fillRect(rightEdge - 3, 0, 10, h);
-    rCtx.fillStyle = '#808080';
-    rCtx.fillRect(leftEdge - 7, 0, 10, h);
-    rCtx.fillRect(rightEdge - 3, 0, 10, h);
+      // Outer solid lines (Japanese / NH highway shoulder markings)
+      const leftEdge = Math.floor(w * shoulderRatio);
+      const rightEdge = Math.floor(w * (1 - shoulderRatio));
+      aCtx.fillStyle = '#e8ecf2';
+      aCtx.fillRect(leftEdge - 7, 0, 10, h);
+      aCtx.fillRect(rightEdge - 3, 0, 10, h);
+      rCtx.fillStyle = '#808080';
+      rCtx.fillRect(leftEdge - 7, 0, 10, h);
+      rCtx.fillRect(rightEdge - 3, 0, 10, h);
 
-    // Rumble strips on outer shoulders
-    for (let y = 0; y < h; y += 22) {
-      aCtx.fillStyle = '#c8c4b8';
-      aCtx.fillRect(leftEdge - 26, y, 12, 8);
-      aCtx.fillRect(rightEdge + 14, y, 12, 8);
-    }
+      // Rumble strips on outer shoulders
+      for (let y = 0; y < h; y += 22) {
+        aCtx.fillStyle = '#c8c4b8';
+        aCtx.fillRect(leftEdge - 26, y, 12, 8);
+        aCtx.fillRect(rightEdge + 14, y, 12, 8);
+      }
 
-    // Center double-yellow median separating ONCOMING left lanes from SAME-DIRECTION right lanes
-    const oncomingSplit = lanes >= 5 ? 2 : 1;
-    for (let i = 1; i < lanes; i++) {
-      const lx = Math.floor(w * (shoulderRatio + (usableW * i) / lanes));
-      const isMedian = i === oncomingSplit;
-      if (isMedian) {
-        aCtx.fillStyle = '#f2b705';
-        aCtx.fillRect(lx - 9, 0, 6, h);
-        aCtx.fillRect(lx + 3, 0, 6, h);
-        rCtx.fillStyle = '#707070';
-        rCtx.fillRect(lx - 9, 0, 18, h);
-        eCtx.fillStyle = '#ffaa22';
-        for (let y = 32; y < h; y += 64) {
-          eCtx.fillRect(lx - 3, y - 4, 6, 8);
-        }
-      } else {
-        aCtx.fillStyle = '#e8edf5';
-        for (let y = 0; y < h; y += 128) {
-          aCtx.fillRect(lx - 4, y + 16, 8, 68);
-        }
-        for (let y = 64; y < h; y += 128) {
-          eCtx.fillStyle = '#d8f0ff';
-          eCtx.fillRect(lx - 3, y - 5, 6, 10);
-          aCtx.fillStyle = '#ffffff';
-          aCtx.fillRect(lx - 3, y - 4, 6, 8);
+      // Center double-yellow median separating ONCOMING left lanes from SAME-DIRECTION right lanes
+      const oncomingSplit = lanes >= 5 ? 2 : 1;
+      for (let i = 1; i < lanes; i++) {
+        const lx = Math.floor(w * (shoulderRatio + (usableW * i) / lanes));
+        const isMedian = i === oncomingSplit;
+        if (isMedian) {
+          aCtx.fillStyle = '#f2b705';
+          aCtx.fillRect(lx - 9, 0, 6, h);
+          aCtx.fillRect(lx + 3, 0, 6, h);
+          rCtx.fillStyle = '#707070';
+          rCtx.fillRect(lx - 9, 0, 18, h);
+          eCtx.fillStyle = '#ffaa22';
+          for (let y = 32; y < h; y += 64) {
+            eCtx.fillRect(lx - 3, y - 4, 6, 8);
+          }
+        } else {
+          aCtx.fillStyle = '#e8edf5';
+          for (let y = 0; y < h; y += 128) {
+            aCtx.fillRect(lx - 4, y + 16, 8, 68);
+          }
+          for (let y = 64; y < h; y += 128) {
+            eCtx.fillStyle = '#d8f0ff';
+            eCtx.fillRect(lx - 3, y - 5, 6, 10);
+            aCtx.fillStyle = '#ffffff';
+            aCtx.fillRect(lx - 3, y - 4, 6, 8);
+          }
         }
       }
-    }
 
-    // Shoulder edge reflective studs
-    for (let y = 40; y < h; y += 128) {
-      eCtx.fillStyle = '#ff6a33';
-      eCtx.fillRect(leftEdge - 6, y, 6, 9);
-      eCtx.fillStyle = '#e8f6ff';
-      eCtx.fillRect(rightEdge + 1, y, 6, 9);
-    }
+      // Shoulder edge reflective studs
+      for (let y = 40; y < h; y += 128) {
+        eCtx.fillStyle = '#ff6a33';
+        eCtx.fillRect(leftEdge - 6, y, 6, 9);
+        eCtx.fillStyle = '#e8f6ff';
+        eCtx.fillRect(rightEdge + 1, y, 6, 9);
+      }
+    };
+
+    drawRoadMarkings();
 
     const map = new THREE.CanvasTexture(albedoC);
     map.wrapS = THREE.RepeatWrapping;
@@ -233,6 +253,63 @@ export class ProceduralTextures {
 
     const normalMap = buildNormalFromHeight(heights, w, h, isWet ? 1.1 : 1.85);
     normalMap.anisotropy = this.maxAniso;
+
+    // Upgrade in-place with real CC0 photographed asphalt PBR maps
+    Promise.all([
+      loadPhotoImage('./textures/asphalt/color.webp'),
+      loadPhotoImage('./textures/asphalt/roughness.webp'),
+      loadPhotoImage('./textures/asphalt/normal.webp'),
+    ]).then(([colImg, roughImg, normImg]) => {
+      if (colImg) {
+        aCtx.drawImage(colImg, 0, 0, w, h);
+        // Darken/grade tarmac for realistic wet vs dry contrast while keeping fine aggregate photo detail
+        aCtx.fillStyle = isWet ? 'rgba(12, 15, 22, 0.56)' : 'rgba(22, 24, 30, 0.34)';
+        aCtx.fillRect(0, 0, w, h);
+        // Subtle polished tire tracks inside each lane
+        for (let i = 0; i < lanes; i++) {
+          const lx0 = w * (shoulderRatio + (usableW * i) / lanes);
+          const lw = (w * usableW) / lanes;
+          aCtx.fillStyle = isWet ? 'rgba(0,0,0,0.20)' : 'rgba(0,0,0,0.12)';
+          aCtx.fillRect(lx0 + lw * 0.2, 0, lw * 0.16, h);
+          aCtx.fillRect(lx0 + lw * 0.64, 0, lw * 0.16, h);
+        }
+      }
+      if (roughImg) {
+        rCtx.drawImage(roughImg, 0, 0, w, h);
+        if (isWet) {
+          rCtx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+          rCtx.fillRect(0, 0, w, h);
+          // Smooth mirror puddle patches for dramatic headlight/neon/tail-light reflections
+          for (let py = 0; py < h; py += 64) {
+            for (let px = 0; px < w; px += 96) {
+              const seed = hash2d(px * 0.13, py * 0.17);
+              if (seed > 0.42) {
+                const rad = 52 + seed * 68;
+                const g = rCtx.createRadialGradient(px + 48, py + 32, 4, px + 48, py + 32, rad);
+                g.addColorStop(0, 'rgba(14,14,14,0.88)');
+                g.addColorStop(1, 'rgba(14,14,14,0)');
+                rCtx.fillStyle = g;
+                rCtx.fillRect(px - rad, py - rad, rad * 2 + 96, rad * 2 + 64);
+              }
+            }
+          }
+        }
+        roughnessMap.needsUpdate = true;
+      }
+      if (colImg) {
+        drawRoadMarkings();
+        map.needsUpdate = true;
+        emissiveMap.needsUpdate = true;
+      }
+      if (normImg) {
+        const nCanvas = normalMap.image as HTMLCanvasElement;
+        const nCtx = nCanvas.getContext('2d');
+        if (nCtx) {
+          nCtx.drawImage(normImg, 0, 0, nCanvas.width, nCanvas.height);
+          normalMap.needsUpdate = true;
+        }
+      }
+    });
 
     const set: PBRTextureSet = { map, normalMap, roughnessMap, emissiveMap };
     this.asphaltCache.set(key, set);
@@ -268,20 +345,23 @@ export class ProceduralTextures {
     }
     aCtx.putImageData(aImg, 0, 0);
 
-    // Panel joints & hazard base line
-    aCtx.strokeStyle = 'rgba(30,32,36,0.55)';
-    aCtx.lineWidth = 3;
-    for (let x = 0; x < w; x += 128) {
-      aCtx.beginPath();
-      aCtx.moveTo(x, 0);
-      aCtx.lineTo(x, h);
-      aCtx.stroke();
-    }
-    // Red/white reflector stripe at top edge of viaduct barrier
-    for (let x = 0; x < w; x += 64) {
-      aCtx.fillStyle = (x / 64) % 2 === 0 ? '#d9dde2' : '#cf4738';
-      aCtx.fillRect(x, 12, 32, 12);
-    }
+    const drawConcreteDetails = () => {
+      // Panel joints & hazard base line
+      aCtx.strokeStyle = 'rgba(30,32,36,0.55)';
+      aCtx.lineWidth = 3;
+      for (let x = 0; x < w; x += 128) {
+        aCtx.beginPath();
+        aCtx.moveTo(x, 0);
+        aCtx.lineTo(x, h);
+        aCtx.stroke();
+      }
+      // Red/white reflector stripe at top edge of viaduct barrier
+      for (let x = 0; x < w; x += 64) {
+        aCtx.fillStyle = (x / 64) % 2 === 0 ? '#d9dde2' : '#cf4738';
+        aCtx.fillRect(x, 12, 32, 12);
+      }
+    };
+    drawConcreteDetails();
 
     const map = new THREE.CanvasTexture(aC);
     map.wrapS = THREE.RepeatWrapping;
@@ -295,6 +375,33 @@ export class ProceduralTextures {
     roughnessMap.colorSpace = THREE.NoColorSpace;
 
     const normalMap = buildNormalFromHeight(heights, w, h, 1.4);
+
+    Promise.all([
+      loadPhotoImage('./textures/concrete/color.webp'),
+      loadPhotoImage('./textures/concrete/roughness.webp'),
+      loadPhotoImage('./textures/concrete/normal.webp'),
+    ]).then(([colImg, roughImg, normImg]) => {
+      if (colImg) {
+        aCtx.drawImage(colImg, 0, 0, w, h);
+        aCtx.fillStyle = 'rgba(46,50,56,0.28)';
+        aCtx.fillRect(0, 0, w, h);
+        drawConcreteDetails();
+        map.needsUpdate = true;
+      }
+      if (roughImg) {
+        rCtx.drawImage(roughImg, 0, 0, w, h);
+        roughnessMap.needsUpdate = true;
+      }
+      if (normImg) {
+        const nCanvas = normalMap.image as HTMLCanvasElement;
+        const nCtx = nCanvas.getContext('2d');
+        if (nCtx) {
+          nCtx.drawImage(normImg, 0, 0, nCanvas.width, nCanvas.height);
+          normalMap.needsUpdate = true;
+        }
+      }
+    });
+
     this.concreteSet = { map, normalMap, roughnessMap };
     return this.concreteSet;
   }
@@ -611,12 +718,12 @@ export class ProceduralTextures {
     return this.billboardTextures;
   }
 
-  public getTerrainTextures(kind: 'grass' | 'snow' | 'sand'): PBRTextureSet {
+  public getTerrainTextures(kind: 'grass' | 'snow' | 'sand' | 'rock'): PBRTextureSet {
     const existing = this.terrainCache.get(kind);
     if (existing) return existing;
 
-    const w = 256;
-    const h = 256;
+    const w = 512;
+    const h = 512;
     const [aC, aCtx] = createCanvas(w, h);
     const [rC, rCtx] = createCanvas(w, h);
     const aImg = aCtx.createImageData(w, h);
@@ -648,6 +755,14 @@ export class ProceduralTextures {
           const rv = sparkle > 0 ? 45 : Math.round(168 + drift * 40);
           rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
           heights[y * w + x] = drift * 0.8 + n1 * 0.2;
+        } else if (kind === 'rock') {
+          const crag = n2 * 0.6 + wave * 0.4;
+          const vCol = Math.round(165 + crag * 58 + (n1 - 0.5) * 26);
+          aImg.data[idx] = vCol;
+          aImg.data[idx + 1] = vCol;
+          aImg.data[idx + 2] = Math.min(255, vCol + 4);
+          rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = Math.round(216 + (n1 - 0.5) * 28);
+          heights[y * w + x] = crag * 0.7 + n1 * 0.3;
         } else {
           // Wind-rippled desert sand
           const ripple = Math.sin(v * Math.PI * 18 + Math.sin(u * Math.PI * 4) * 1.8) * 0.5 + 0.5;
@@ -664,19 +779,48 @@ export class ProceduralTextures {
     aCtx.putImageData(aImg, 0, 0);
     rCtx.putImageData(rImg, 0, 0);
 
+    const repeatCount = kind === 'rock' ? 2 : 6;
     const map = new THREE.CanvasTexture(aC);
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.repeat.set(3, 3);
+    map.repeat.set(repeatCount, repeatCount);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = this.maxAniso;
 
     const roughnessMap = new THREE.CanvasTexture(rC);
     roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
-    roughnessMap.repeat.set(3, 3);
+    roughnessMap.repeat.set(repeatCount, repeatCount);
     roughnessMap.colorSpace = THREE.NoColorSpace;
 
     const normalMap = buildNormalFromHeight(heights, w, h, kind === 'sand' ? 2.2 : 1.5);
-    normalMap.repeat.set(3, 3);
+    normalMap.repeat.set(repeatCount, repeatCount);
+
+    Promise.all([
+      loadPhotoImage(`./textures/${kind}/color.webp`),
+      loadPhotoImage(`./textures/${kind}/roughness.webp`),
+      loadPhotoImage(`./textures/${kind}/normal.webp`),
+    ]).then(([colImg, roughImg, normImg]) => {
+      if (colImg) {
+        aCtx.drawImage(colImg, 0, 0, w, h);
+        // Lighten rock albedo slightly so mountain vertex colors (snow/green/sand) stay vivid
+        if (kind === 'rock') {
+          aCtx.fillStyle = 'rgba(255,255,255,0.42)';
+          aCtx.fillRect(0, 0, w, h);
+        }
+        map.needsUpdate = true;
+      }
+      if (roughImg) {
+        rCtx.drawImage(roughImg, 0, 0, w, h);
+        roughnessMap.needsUpdate = true;
+      }
+      if (normImg) {
+        const nCanvas = normalMap.image as HTMLCanvasElement;
+        const nCtx = nCanvas.getContext('2d');
+        if (nCtx) {
+          nCtx.drawImage(normImg, 0, 0, nCanvas.width, nCanvas.height);
+          normalMap.needsUpdate = true;
+        }
+      }
+    });
 
     const set: PBRTextureSet = { map, normalMap, roughnessMap };
     this.terrainCache.set(kind, set);
