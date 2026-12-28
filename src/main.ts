@@ -8,6 +8,12 @@ document.addEventListener('selectstart', (e) => {
   if (tag !== 'INPUT' && tag !== 'TEXTAREA') e.preventDefault();
 });
 
+// Capture PWA install prompt early before async engine initialization
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  (window as unknown as { __SHUTO_DEFERRED_PROMPT?: Event }).__SHUTO_DEFERRED_PROMPT = e;
+});
+
 // Register PWA Service Worker for offline fullscreen app installation
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

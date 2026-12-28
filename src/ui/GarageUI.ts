@@ -88,6 +88,11 @@ export class GarageUI {
     this.layer.classList.toggle('hidden', !visible);
   }
 
+  public hideInstallButton(): void {
+    this.showInstallBtn = false;
+    this.layer.querySelector('#garage-install-btn')?.remove();
+  }
+
   public render(save: SaveData): void {
     const lang = save.language;
     const c = this.currentCar;

@@ -1043,13 +1043,96 @@ export class GameEngine {
   }
 
   private async installApp(): Promise<void> {
-    if (this.deferredInstallPrompt) {
-      await this.deferredInstallPrompt.prompt();
-      await this.deferredInstallPrompt.userChoice;
+    const win = window as unknown as {
+      __SHUTO_DEFERRED_PROMPT?: Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+    };
+    const promptEvt = this.deferredInstallPrompt ?? win.__SHUTO_DEFERRED_PROMPT ?? null;
+    if (promptEvt) {
       this.deferredInstallPrompt = null;
-      return;
+      win.__SHUTO_DEFERRED_PROMPT = undefined;
+      try {
+        await promptEvt.prompt();
+        const choice = await promptEvt.userChoice;
+        if (choice?.outcome === 'accepted') this.garageUI.hideInstallButton();
+        return;
+      } catch {
+        // Fall through to manual guide modal
+      }
     }
-    window.alert('To install: open browser menu → "Add to Home Screen" / "Install app".');
+    this.showInstallModal();
+  }
+
+  private showInstallModal(): void {
+    document.getElementById('install-modal-backdrop')?.remove();
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPhone|iPad|iPod/i.test(ua);
+    const isInApp = /FBAN|FBAV|Instagram|WhatsApp|Telegram|Line|Snapchat|wv\)/i.test(ua);
+    const hi = this.saveManager.get().language === 'hi';
+
+    let title = hi ? 'Shuto Horizon App इंस्टॉल करें' : 'Install Shuto Horizon App';
+    let intro = hi
+      ? 'यह एक इंस्टॉल होने वाला Web App (PWA) है — Play Store APK की ज़रूरत नहीं। यह 1 सेकंड में आपके फ़ोन की Home Screen पर ऐप की तरह आ जाएगा!'
+      : 'This is an installable Web App (PWA) — no Play Store APK needed. Add it straight to your Home Screen like a native app!';
+    let stepsHtml = '';
+
+    if (isInApp) {
+      title = hi ? 'पहले Chrome / Safari में खोलें' : 'Open in Chrome / Safari First';
+      intro = hi
+        ? 'WhatsApp / Instagram जैसे In-App ब्राउज़र में ऐप इंस्टॉल नहीं होता। पहले इस लिंक को असली ब्राउज़र में खोलें:'
+        : 'In-app browsers (WhatsApp / Instagram / Telegram) block app installation. Open this link in your main browser:';
+      stepsHtml = hi
+        ? `<li>नीचे <strong>Copy Link</strong> दबाएँ (या ऊपर <strong>⋮ / ⋯</strong> दबाकर <strong>Open in Chrome / Safari</strong> चुनें)।</li>
+           <li>Chrome या Safari में लिंक पेस्ट करके खोलें।</li>
+           <li>फिर <strong>⬇ Install</strong> या <strong>Add to Home Screen</strong> दबाएँ।</li>`
+        : `<li>Tap <strong>Copy Link</strong> below (or tap <strong>⋮ / ⋯</strong> → <strong>Open in Chrome / Safari</strong>).</li>
+           <li>Paste and open the link in Chrome or Safari.</li>
+           <li>Then tap <strong>⬇ Install</strong> or <strong>Add to Home Screen</strong>.</li>`;
+    } else if (isIOS) {
+      stepsHtml = hi
+        ? `<li>Safari में नीचे <strong>Share (↑)</strong> बटन दबाएँ।</li>
+           <li>नीचे स्क्रॉल करके <strong>Add to Home Screen</strong> चुनें।</li>
+           <li>ऊपर दाईं ओर <strong>Add</strong> दबाएँ — गेम ऐप बन जाएगा!</li>`
+        : `<li>In Safari, tap the <strong>Share (↑)</strong> button at the bottom.</li>
+           <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+           <li>Tap <strong>Add</strong> — the game icon will appear on your Home Screen!</li>`;
+    } else {
+      stepsHtml = hi
+        ? `<li>Chrome / Edge के ऊपर दाईं ओर <strong>⋮ (3 Dots)</strong> मेनू दबाएँ।</li>
+           <li><strong>Install app</strong> या <strong>Add to Home screen</strong> चुनें।</li>
+           <li><strong>Install</strong> दबाते ही गेम आपके फ़ोन में ऐप की तरह सेव हो जाएगा!</li>`
+        : `<li>Tap the <strong>⋮ (3-dots)</strong> menu in the top-right of Chrome / Edge.</li>
+           <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+           <li>Confirm <strong>Install</strong> to save the game icon on your phone!</li>`;
+    }
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'install-modal-backdrop';
+    backdrop.className = 'install-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="install-modal-card" role="dialog" aria-modal="true">
+        <h3>⬇ ${title}</h3>
+        <p>${intro}</p>
+        <ol class="install-modal-steps">${stepsHtml}</ol>
+        <div class="install-modal-actions">
+          <button type="button" class="install-modal-btn" id="im-copy-btn">${hi ? 'Copy Link' : 'Copy Link'}</button>
+          <button type="button" class="install-modal-btn primary" id="im-close-btn">${hi ? 'ठीक है' : 'Got It'}</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    const close = () => backdrop.remove();
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+    backdrop.querySelector('#im-close-btn')!.addEventListener('click', close);
+    backdrop.querySelector('#im-copy-btn')!.addEventListener('click', () => {
+      const btn = backdrop.querySelector('#im-copy-btn') as HTMLButtonElement;
+      const url = window.location.href;
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(url).then(() => { btn.textContent = hi ? 'Copied ✓' : 'Copied ✓'; }).catch(() => {});
+      } else {
+        window.prompt(hi ? 'लिंक कॉपी करें:' : 'Copy link:', url);
+      }
+    });
   }
 
   private saveDriveProgress(): void {
@@ -1825,6 +1908,10 @@ export class GameEngine {
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       this.deferredInstallPrompt = e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+    });
+    window.addEventListener('appinstalled', () => {
+      this.deferredInstallPrompt = null;
+      this.garageUI.hideInstallButton();
     });
   }
 
