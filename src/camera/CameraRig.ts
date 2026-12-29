@@ -28,7 +28,7 @@ export class CameraRig {
   private desiredLook = new THREE.Vector3();
   private tmpOffset = new THREE.Vector3();
   private tmpLookOffset = new THREE.Vector3();
-  private baseFov = 50;
+  private baseFov = 54;
   private gSurge = 0; // smoothed longitudinal G pullback/dive
   private driftSwing = 0; // lateral swing revealing rear quarter on slides
   private camRoll = 0; // subtle horizon bank into corners
@@ -62,40 +62,44 @@ export class CameraRig {
     const activeMode: CameraMode = this.forceLookBack ? 'look_back' : this.mode;
 
     if (activeMode === 'look_back') {
-      this.tmpOffset.set(0, 1.85, -5.2);
-      this.tmpLookOffset.set(0, 1.0, 26);
+      this.tmpOffset.set(0, 1.95, -5.4);
+      this.tmpLookOffset.set(0, 1.0, 28);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'chase_near') {
-      // Low, dramatic simulator chase framing + G-force surge & drift swing!
+      // Elevated, wide expressway chase view so road ahead & overtaking lanes read clearly far ahead!
       this.tmpOffset.set(
         this.driftSwing,
-        1.62 + speedNorm * 0.14 - Math.min(0.10, this.gSurge * 0.06),
-        4.95 + this.gSurge * 0.55 + (physics.nitroActive ? 0.55 : 0) + speedNorm * 0.35
+        2.08 + speedNorm * 0.16 - Math.min(0.08, this.gSurge * 0.05),
+        5.85 + this.gSurge * 0.55 + (physics.nitroActive ? 0.5 : 0) + speedNorm * 0.4
       );
-      this.tmpLookOffset.set(-this.driftSwing * 0.6 + physics.visualSteerAngle * -3.5, 1.02, -24);
+      this.tmpLookOffset.set(-this.driftSwing * 0.6 + physics.visualSteerAngle * -4.2, 1.24, -46);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'chase_far') {
       this.tmpOffset.set(
-        this.driftSwing * 1.2,
-        2.48 + speedNorm * 0.25,
-        7.35 + this.gSurge * 0.7 + (physics.nitroActive ? 0.75 : 0) + speedNorm * 0.45
+        this.driftSwing * 1.15,
+        3.02 + speedNorm * 0.28,
+        8.4 + this.gSurge * 0.7 + (physics.nitroActive ? 0.7 : 0) + speedNorm * 0.5
       );
-      this.tmpLookOffset.set(-this.driftSwing * 0.5 + physics.visualSteerAngle * -4.2, 1.08, -26);
+      this.tmpLookOffset.set(-this.driftSwing * 0.5 + physics.visualSteerAngle * -4.8, 1.38, -56);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'bumper') {
-      this.tmpOffset.set(0, 0.84, -1.65 + this.gSurge * 0.08);
-      this.tmpLookOffset.set(physics.visualSteerAngle * -4.5, 0.76, -32);
+      this.tmpOffset.set(0, 0.92, -1.55 + this.gSurge * 0.08);
+      this.tmpLookOffset.set(physics.visualSteerAngle * -5.2, 0.85, -48);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else {
-      // Cockpit head inertia: subtle dive on brake, pushback on throttle, lean in turns
+      // Driver eye position framed cleanly behind the 3-spoke steering wheel & digital dash with wide road view!
       rig.cockpitAnchor.getWorldPosition(this.desiredPos);
-      this.tmpOffset.set(-physics.bodyRoll * 0.9, -Math.abs(physics.bodyPitch) * 0.25, this.gSurge * 0.06);
+      this.tmpOffset.set(-physics.bodyRoll * 0.55, -Math.abs(physics.bodyPitch) * 0.16, this.gSurge * 0.045);
       this.desiredPos.add(this.tmpOffset.applyQuaternion(q));
-      this.tmpLookOffset.set(-0.28 + physics.visualSteerAngle * -5.2, rig.cockpitAnchor.position.y - 0.06, -30);
+      this.tmpLookOffset.set(
+        rig.cockpitAnchor.position.x + physics.visualSteerAngle * -5.8,
+        rig.cockpitAnchor.position.y - 0.12,
+        -44
+      );
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     }
   }

@@ -62,9 +62,9 @@ const START_S = 24;
 
 const TRAFFIC_BASE_COUNTS: Record<TrafficDensity, number> = {
   empty: 0,
-  light: 8,
-  medium: 14,
-  heavy: 20,
+  light: 6,
+  medium: 9,
+  heavy: 14,
 };
 const TRAFFIC_LABELS: Record<TrafficDensity, string> = {
   empty: 'OFF',
@@ -184,6 +184,7 @@ export class GameEngine {
   private jumpToastTimer = 0;
   private lastJumpToastM = 0;
   private collisionFlash = 0;
+  private rearCrashCooldown = 0;
   private fpsFrames = 0;
   private fpsClock = 0;
   private currentFps = 60;
@@ -799,6 +800,7 @@ export class GameEngine {
       this.vehicleRig.bodyGroup.quaternion.identity();
       this.vehicleLoader.repairVehicle(this.vehicleRig);
       for (const m of this.vehicleRig.exteriorCabinMeshes) m.visible = true;
+      for (const m of this.vehicleRig.cockpitOnlyMeshes) m.visible = false;
       this.garageScene.carMount.add(this.vehicleRig.root);
       this.vehicleLoader.setLightsState(this.vehicleRig, true, false, true);
     }
@@ -1451,9 +1453,6 @@ export class GameEngine {
         }
         if (intensity > 0.55) {
           this.particles.emitSparks(this.physics.worldPos, new THREE.Vector3(0, 1, 0), Math.round(intensity * 14));
-          if (this.vehicleRig && intensity > 0.85) {
-            this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', (intensity - 0.75) * 0.32 * this.physics.armorDamageMult);
-          }
         }
       }
 
@@ -1464,17 +1463,28 @@ export class GameEngine {
           this.traffic,
           this.playMode === 'race' || this.playMode === 'knockout' ? this.rivals : null,
           (ev) => {
-            this.particles.emitSparks(ev.worldPos, ev.normal, Math.round(10 + ev.intensity * 18));
-            this.cameraRig.addShake(ev.intensity * 0.75);
-            this.collisionFlash = Math.min(0.9, 0.28 + ev.intensity * 0.62);
-            this.audio.playCollision(ev.intensity);
-            this.buzz(Math.round(45 + ev.intensity * 110));
-            this.nearMissStreak = 0;
+            const isWall = ev.type === 'guardrail';
+            this.particles.emitSparks(ev.worldPos, ev.normal, Math.round((isWall ? 6 : 10) + ev.intensity * (isWall ? 8 : 16)));
+            this.cameraRig.addShake(ev.intensity * (isWall ? 0.25 : 0.62));
+            if (!isWall) {
+              this.collisionFlash = Math.min(0.85, 0.22 + ev.intensity * 0.55);
+            }
+            this.audio.playCollision(ev.intensity * (isWall ? 0.45 : 0.9));
+            this.buzz(Math.round((isWall ? 18 : 40) + ev.intensity * (isWall ? 35 : 90)));
+            if (!isWall) this.nearMissStreak = 0;
 
-            if (this.vehicleRig && ev.intensity > 0.14) {
-              this.vehicleLoader.applyImpactDamage(this.vehicleRig, ev.zone, ev.intensity * this.physics.armorDamageMult);
+            // ONLY hard rear-ending into the back of another traffic car counts toward damage / OUT!
+            if (
+              this.vehicleRig &&
+              ev.type === 'traffic' &&
+              ev.isRearEnd === true &&
+              ev.intensity >= 0.30 &&
+              this.rearCrashCooldown <= 0
+            ) {
+              this.rearCrashCooldown = 1.0;
+              this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', ev.intensity * 0.72 * this.physics.armorDamageMult);
               if (this.vehicleRig.damage.total >= 1.0) {
-                this.handleWrecked(ev.type === 'traffic' ? 'Severe traffic collision' : ev.type === 'rival' ? 'High-speed racing crash' : 'Barrier impact');
+                this.handleWrecked('Rear-end traffic crash');
                 return;
               }
             }
@@ -1530,6 +1540,7 @@ export class GameEngine {
     this.jumpToastTimer = Math.max(0, this.jumpToastTimer - rawDt);
     this.alertTimer = Math.max(0, this.alertTimer - rawDt);
     this.collisionFlash = Math.max(0, this.collisionFlash - rawDt * 2.8);
+    this.rearCrashCooldown = Math.max(0, this.rearCrashCooldown - rawDt);
     this.whiteFlash = Math.max(0, this.whiteFlash - rawDt * 3.2);
 
     this.streamer.update(this.physics.s, this.physics.worldPos, qCfg.viewChunksAhead, qCfg.viewChunksBehind);
@@ -1712,10 +1723,11 @@ export class GameEngine {
     rig.wheelSpinners.fr.rotation.x = -p.wheelSpinAngle;
     rig.wheelSpinners.rl.rotation.x = -p.wheelSpinAngle;
     rig.wheelSpinners.rr.rotation.x = -p.wheelSpinAngle;
-    rig.steeringWheel.rotation.z = p.visualSteerAngle * 2.4;
+    rig.steeringWheel.rotation.z = p.visualSteerAngle * 4.2;
 
     const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack;
     for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
+    for (const m of rig.cockpitOnlyMeshes) m.visible = hideCabin;
     for (const m of rig.brakeDiscMaterials) m.emissiveIntensity = p.brakeTemp * 1.65;
 
     const wCfg = WEATHER_CONFIGS[this.currentWeather];
@@ -1793,16 +1805,18 @@ export class GameEngine {
       this.saveDriveProgress();
     }
 
-    const onHit = (pos: THREE.Vector3, normal: THREE.Vector3, intensity: number, cause: string) => {
-      this.particles.emitSparks(pos, normal, Math.round(8 + intensity * 14));
-      this.cameraRig.addShake(intensity * 0.65);
-      this.collisionFlash = Math.min(0.85, 0.22 + intensity * 0.55);
-      this.audio.playCollision(intensity);
-      this.buzz(Math.round(40 + intensity * 90));
-      this.nearMissStreak = 0;
-      if (this.vehicleRig && intensity > 0.16) {
+    this.rearCrashCooldown = Math.max(0, this.rearCrashCooldown - rawDt);
+    const onHit = (pos: THREE.Vector3, normal: THREE.Vector3, intensity: number, cause: string, isTraffic = false) => {
+      this.particles.emitSparks(pos, normal, Math.round((isTraffic ? 10 : 6) + intensity * 10));
+      this.cameraRig.addShake(intensity * (isTraffic ? 0.55 : 0.25));
+      if (isTraffic) this.collisionFlash = Math.min(0.85, 0.22 + intensity * 0.55);
+      this.audio.playCollision(intensity * (isTraffic ? 0.9 : 0.45));
+      this.buzz(Math.round((isTraffic ? 40 : 20) + intensity * 60));
+      if (isTraffic) this.nearMissStreak = 0;
+      if (this.vehicleRig && isTraffic && intensity >= 0.34 && this.rearCrashCooldown <= 0) {
+        this.rearCrashCooldown = 1.0;
         const armorMult = 1 - (this.saveManager.getCarUpgrades(this.currentCarSpec.id).armor - 1) * 0.12;
-        this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', intensity * 0.65 * armorMult);
+        this.vehicleLoader.applyImpactDamage(this.vehicleRig, 'front', intensity * 0.45 * armorMult);
         if (this.vehicleRig.damage.total >= 1.0) {
           this.handleWrecked(cause);
         }
@@ -1813,7 +1827,7 @@ export class GameEngine {
     let steps = 0;
     while (this.accumulator >= FIXED_DT && steps < 6) {
       p.step(FIXED_DT, this.input, world, wCfg.gripMultiplier, (ev) => {
-        onHit(ev.worldPos, ev.normal, ev.intensity, 'City building collision');
+        onHit(ev.worldPos, ev.normal, ev.intensity, 'City building collision', false);
       });
       this.accumulator -= FIXED_DT;
       steps++;
@@ -1828,9 +1842,9 @@ export class GameEngine {
     if (tc.hit) {
       p.x += tc.pushX;
       p.z += tc.pushZ;
-      p.speed *= 0.55;
+      p.speed *= 0.65;
       p.syncTransform();
-      onHit(new THREE.Vector3(p.x, p.y + 0.6, p.z), new THREE.Vector3(0, 1, 0), tc.intensity, 'City traffic crash');
+      onHit(new THREE.Vector3(p.x, p.y + 0.6, p.z), new THREE.Vector3(0, 1, 0), tc.intensity, 'City traffic crash', true);
     } else if (tc.nearMiss && this.cityNearMissCooldown <= 0) {
       this.cityNearMissCooldown = 1.2;
       this.nearMissCount++;
@@ -1865,10 +1879,11 @@ export class GameEngine {
       rig.wheelSpinners.fr.rotation.x = -p.wheelSpin;
       rig.wheelSpinners.rl.rotation.x = -p.wheelSpin;
       rig.wheelSpinners.rr.rotation.x = -p.wheelSpin;
-      rig.steeringWheel.rotation.z = p.steerAngle * 2.4;
+      rig.steeringWheel.rotation.z = p.steerAngle * 3.8;
 
       const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack;
       for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
+      for (const m of rig.cockpitOnlyMeshes) m.visible = hideCabin;
       this.vehicleLoader.setLightsState(rig, this.headlightsOn, this.input.brake > 0.1 || this.input.handbrake || p.gear === -1, wCfg.isNight);
 
       for (const flame of rig.nitroFlames) {

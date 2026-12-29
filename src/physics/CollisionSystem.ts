@@ -27,21 +27,22 @@ export class CollisionSystem {
     const carHalfL = player.spec.dimensions.length * 0.5;
     const wallLimit = halfRoadW - carHalfW - 0.14;
 
-    // 1) Guardrail / Concrete Barrier sliding deflection
+    // 1) Forgiving Guardrail / Concrete Barrier sliding deflection (NEVER causes wreck/out!)
     if (Math.abs(player.lateral) > wallLimit) {
       const side = Math.sign(player.lateral);
       const penetration = Math.abs(player.lateral) - wallLimit;
       player.lateral = side * wallLimit;
 
-      const relLat = Math.abs(player.speedLateral) + Math.abs(player.headingOffset) * player.speedForward * 0.65;
+      const relLat = Math.abs(player.speedLateral) + Math.abs(player.headingOffset) * player.speedForward * 0.45;
       const impactIntensity = THREE.MathUtils.clamp(
-        (relLat + penetration * 9) / 22,
-        0.12,
-        0.92
+        (relLat + penetration * 5) / 28,
+        0.08,
+        0.48
       );
-      player.headingOffset = THREE.MathUtils.clamp(player.headingOffset * 0.45 - side * impactIntensity * 0.14, -0.96, 0.96);
-      player.speedLateral = -side * Math.min(4.2, Math.abs(player.speedLateral) * 0.45 + 1.2);
-      player.speedForward *= 1 - THREE.MathUtils.clamp(0.02 + impactIntensity * 0.11, 0, 0.18);
+      // Gentle parallel slide back along highway without snapping sideways
+      player.headingOffset = THREE.MathUtils.clamp(player.headingOffset * 0.55 - side * 0.04, -0.75, 0.75);
+      player.speedLateral = -side * Math.min(2.6, Math.abs(player.speedLateral) * 0.3 + 0.8);
+      player.speedForward *= 1 - THREE.MathUtils.clamp(0.01 + impactIntensity * 0.03, 0, 0.05);
 
       this.tmpPos.copy(player.worldPos).addScaledVector(player.currentFrame.right, side * carHalfW);
       this.tmpNormal.copy(player.currentFrame.right).multiplyScalar(-side);
@@ -51,6 +52,7 @@ export class CollisionSystem {
         zone: side > 0 ? 'right' : 'left',
         intensity: impactIntensity,
         relSpeedMs: relLat,
+        isRearEnd: false,
         worldPos: this.tmpPos.clone(),
         normal: this.tmpNormal.clone(),
       });
@@ -78,17 +80,18 @@ export class CollisionSystem {
 
         if (v.isOncoming) {
           const relSpeedMs = player.speedForward + Math.abs(v.speedMs);
-          const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 68, 0.55, 1.0);
-          player.lateral = THREE.MathUtils.clamp(v.lateral + side * (combinedHalfW + 0.35), -wallLimit, wallLimit);
-          player.speedLateral = side * 6.5;
-          player.headingOffset = THREE.MathUtils.clamp(player.headingOffset + side * -0.32, -0.96, 0.96);
-          player.speedForward = Math.max(6, player.speedForward * 0.30);
+          const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 68, 0.35, 0.85);
+          player.lateral = THREE.MathUtils.clamp(v.lateral + side * (combinedHalfW + 0.45), -wallLimit, wallLimit);
+          player.speedLateral = side * 5.2;
+          player.headingOffset = THREE.MathUtils.clamp(player.headingOffset + side * -0.18, -0.75, 0.75);
+          player.speedForward = Math.max(10, player.speedForward * 0.58);
 
           onCollision({
             type: 'traffic',
             zone: 'front',
             intensity: impactIntensity,
             relSpeedMs,
+            isRearEnd: false,
             worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
             normal: player.currentFrame.tangent.clone().negate(),
           });
@@ -109,22 +112,24 @@ export class CollisionSystem {
               zone: 'front',
               intensity: impactIntensity,
               relSpeedMs,
+              isRearEnd: true,
               worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
               normal: player.currentFrame.tangent.clone().negate(),
             });
           } else {
             const relSpeedMs = Math.max(3, Math.abs(player.speedLateral) + Math.abs(player.speedForward - v.speedMs) * 0.35);
             player.lateral = THREE.MathUtils.clamp(v.lateral + side * (combinedHalfW + 0.14), -wallLimit, wallLimit);
-            player.speedLateral = side * Math.max(3.8, Math.abs(player.speedLateral) * 0.55);
-            player.headingOffset = THREE.MathUtils.clamp(player.headingOffset + side * -0.18, -0.96, 0.96);
-            player.speedForward *= 0.86;
+            player.speedLateral = side * Math.max(3.2, Math.abs(player.speedLateral) * 0.45);
+            player.headingOffset = THREE.MathUtils.clamp(player.headingOffset + side * -0.10, -0.75, 0.75);
+            player.speedForward *= 0.92;
 
-            const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 28, 0.22, 0.82);
+            const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 32, 0.14, 0.55);
             onCollision({
               type: 'traffic',
               zone: side > 0 ? 'left' : 'right',
               intensity: impactIntensity,
               relSpeedMs,
+              isRearEnd: false,
               worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.right, -side * carHalfW),
               normal: player.currentFrame.right.clone().multiplyScalar(side),
             });

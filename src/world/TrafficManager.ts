@@ -232,16 +232,15 @@ export class TrafficManager {
       if (!other.active || other.id === ignoreId) continue;
       const ds = Math.abs(other.s - candidateS);
       const dl = Math.abs(other.lateral - candLat);
-      // Realistic expressway spacing: visible nearby pack with safe overtaking gaps!
-      if (dl < 2.5 && ds < 52) return false;
-      if (dl >= 2.5 && ds < 22) return false;
+      // Generous expressway spacing: wide, clear overtaking gaps even at 320+ km/h!
+      if (dl < 3.4 && ds < 115) return false;
+      if (dl >= 3.4 && ds < 48) return false;
     }
     return true;
   }
 
   private placeVehicle(v: TrafficVehicle, playerS: number, distAhead: number, lane: number, spline: SplineRoad): void {
     const oncomingCount = this.getOncomingLaneCount();
-    const isOncoming = lane < oncomingCount;
     const spec = KIND_SPECS[v.kind];
     const baseSpeed = spec.speedMin + Math.random() * (spec.speedMax - spec.speedMin);
 
@@ -250,14 +249,14 @@ export class TrafficManager {
     for (let attempt = 0; attempt < 10; attempt++) {
       if (this.isSpotClear(chosenS, chosenLane, spline, v.id)) break;
       chosenLane = (chosenLane + 1) % this.config.lanes;
-      chosenS += 28;
+      chosenS += 42;
     }
 
     v.s = chosenS;
     v.targetLane = chosenLane;
     v.lateral = spline.getLaneOffset(chosenLane);
     v.isOncoming = chosenLane < oncomingCount;
-    v.targetSpeedMs = isOncoming ? -(baseSpeed * 0.85) : baseSpeed;
+    v.targetSpeedMs = v.isOncoming ? -(baseSpeed * 0.85) : baseSpeed;
     v.speedMs = v.targetSpeedMs;
     v.signalDir = 0;
     v.laneChangeTimer = 7 + Math.random() * 9;
@@ -274,9 +273,9 @@ export class TrafficManager {
         v.group.visible = false;
         continue;
       }
-      // Populate near & mid-range immediately (32m onward) so the highway looks alive right from launch!
+      // Clear 115m launch corridor + generous spacing far down the highway
       const lane = spawned % this.config.lanes;
-      const distAhead = 34 + spawned * 34 + Math.random() * 16;
+      const distAhead = 115 + spawned * 72 + Math.random() * 34;
       this.placeVehicle(v, playerS, distAhead, lane, spline);
       spawned++;
     }
@@ -562,15 +561,15 @@ export class TrafficManager {
     for (const v of this.pool) {
       if (!v.active && activeCount < this.activeTargetCount) {
         const lane = Math.floor(Math.random() * this.config.lanes);
-        this.placeVehicle(v, playerS, 140 + Math.random() * 145, lane, spline);
+        this.placeVehicle(v, playerS, 260 + Math.random() * 260, lane, spline);
         activeCount++;
       }
       if (!v.active) continue;
 
       const isChaser = chaser !== null && v.id === chaser.id;
-      if (!isChaser && (v.s < playerS - 36 || v.s > playerS + 315)) {
+      if (!isChaser && (v.s < playerS - 45 || v.s > playerS + 620)) {
         const lane = Math.floor(Math.random() * this.config.lanes);
-        this.placeVehicle(v, playerS, 155 + Math.random() * 145, lane, spline);
+        this.placeVehicle(v, playerS, 290 + Math.random() * 270, lane, spline);
       }
 
       if (isChaser) {
@@ -582,8 +581,8 @@ export class TrafficManager {
         const chaseSpeed = (52 + heatLevel * 12) + THREE.MathUtils.clamp(gap * 0.55, -14, 28);
         v.speedMs = THREE.MathUtils.lerp(v.speedMs, chaseSpeed, Math.min(1, dt * 3.2));
         v.s += v.speedMs * dt;
-        const targetOffset = Math.abs(gap) < 9 ? (playerLat > 0 ? -3.0 : 3.0) : 0;
-        const targetLat = THREE.MathUtils.clamp(playerLat + targetOffset, -spline.halfRoadWidth + 2.0, spline.halfRoadWidth - 2.0);
+        const targetOffset = Math.abs(gap) < 9 ? (playerLat > 0 ? -3.4 : 3.4) : 0;
+        const targetLat = THREE.MathUtils.clamp(playerLat + targetOffset, -spline.halfRoadWidth + 2.2, spline.halfRoadWidth - 2.2);
         const latDiff = targetLat - v.lateral;
         v.lateral += Math.sign(latDiff) * Math.min(Math.abs(latDiff), dt * (4.2 + heatLevel * 1.1));
         v.braking = gap < 2;
@@ -595,7 +594,7 @@ export class TrafficManager {
         for (const other of this.pool) {
           if (!other.active || other.id === v.id || other.isOncoming !== v.isOncoming) continue;
           const ds = v.isOncoming ? v.s - other.s : other.s - v.s;
-          if (ds > 0 && ds < 34 && Math.abs(other.lateral - v.lateral) < 2.3) {
+          if (ds > 0 && ds < 44 && Math.abs(other.lateral - v.lateral) < 3.2) {
             desiredSpeed = Math.abs(other.speedMs) * 0.9 * (v.isOncoming ? -1 : 1);
             v.braking = true;
           }

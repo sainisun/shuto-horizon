@@ -10,6 +10,7 @@ export interface CollisionEvent {
   zone: 'front' | 'rear' | 'left' | 'right';
   intensity: number; // 0..1
   relSpeedMs: number;
+  isRearEnd?: boolean;
   worldPos: THREE.Vector3;
   normal: THREE.Vector3;
 }
