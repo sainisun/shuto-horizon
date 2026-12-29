@@ -49,16 +49,19 @@ export class HighwayStreamer {
     this.spline = new SplineRoad(config, 42, rampDensityScale);
     this.palette = new BiomeAssetPalette(textures, config);
 
-    const roadTex = textures.getRoadTextures(config.lanes, isWet);
+    const isKashmir = config.biome === 'kashmir_snow';
+    const roadTex = isKashmir
+      ? textures.getSnowRoadTextures(config.lanes)
+      : textures.getRoadTextures(config.lanes, isWet);
     this.roadMat = new THREE.MeshStandardMaterial({
       map: roadTex.map,
       normalMap: roadTex.normalMap,
       roughnessMap: roadTex.roughnessMap,
       emissive: '#ffffff',
       emissiveMap: roadTex.emissiveMap,
-      emissiveIntensity: 0.9,
-      roughness: isWet ? 0.16 : 0.72,
-      metalness: isWet ? 0.56 : 0.10,
+      emissiveIntensity: isKashmir ? 0.05 : 0.9,
+      roughness: isKashmir ? 0.56 : isWet ? 0.16 : 0.72,
+      metalness: isKashmir ? 0.12 : isWet ? 0.56 : 0.10,
       side: THREE.DoubleSide,
     });
 
@@ -176,6 +179,10 @@ export class HighwayStreamer {
 
   public setWetness(isWet: boolean, isNight: boolean, windowGlow: number): void {
     this.palette.setWindowGlow(windowGlow, isNight);
+    if (this.config.biome === 'kashmir_snow') {
+      this.roadMat.emissiveIntensity = isNight ? 0.25 : 0.05;
+      return;
+    }
     this.roadMat.emissiveIntensity = isNight ? 1.25 : 0.14;
 
     if (this.currentIsWet === isWet) return;
@@ -255,7 +262,7 @@ export class HighwayStreamer {
       group.add(slabMesh);
     } else {
       const groundMat =
-        this.config.biome === 'snow_alpine'
+        this.config.biome === 'snow_alpine' || this.config.biome === 'kashmir_snow'
           ? this.palette.snowGroundMat
           : this.config.biome === 'desert'
             ? this.palette.desertGroundMat
@@ -280,7 +287,10 @@ export class HighwayStreamer {
     }
 
     // 3) Side concrete barriers / metal guardrails
-    const wallMat = this.config.biome === 'mountain_green' || this.config.biome === 'snow_alpine' ? this.guardrailMat : this.barrierMat;
+    const wallMat =
+      this.config.biome === 'mountain_green' || this.config.biome === 'snow_alpine' || this.config.biome === 'kashmir_snow'
+        ? this.guardrailMat
+        : this.barrierMat;
     const wallH = this.config.id === 'osaka' ? 1.55 : 1.18;
     for (const side of [-1, 1]) {
       const innerX = side * halfW;

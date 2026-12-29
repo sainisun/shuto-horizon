@@ -548,14 +548,16 @@ export class VehicleLoader {
       bodyGroup.add(skirt, mirror, stalk);
     }
 
-    // Rear sculpted carbon diffuser + shark strakes
-    const diffuser = new THREE.Mesh(new THREE.BoxGeometry(W * 0.92, 0.23, 0.34), carbonMat);
-    diffuser.position.set(0, 0.24, hl - 0.02);
-    bodyGroup.add(diffuser);
-    for (let i = -3; i <= 3; i++) {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.22, 0.38), ventMat);
-      fin.position.set(i * (W * 0.125), 0.24, hl + 0.05);
-      bodyGroup.add(fin);
+    // Rear sculpted carbon diffuser + shark strakes (skip on rugged off-road SUV so bumper stays clean!)
+    if (spec.archetype !== 'offroad_suv') {
+      const diffuser = new THREE.Mesh(new THREE.BoxGeometry(W * 0.92, 0.23, 0.34), carbonMat);
+      diffuser.position.set(0, 0.24, hl - 0.02);
+      bodyGroup.add(diffuser);
+      for (let i = -3; i <= 3; i++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.22, 0.38), ventMat);
+        fin.position.set(i * (W * 0.125), 0.24, hl + 0.05);
+        bodyGroup.add(fin);
+      }
     }
 
     // Rear Wing Group (can tilt/loosen on heavy crash damage!)
@@ -596,6 +598,81 @@ export class VehicleLoader {
       bodyGroup.add(fin);
     }
 
+    // Iconic Red & White Kashmir 4x4 Expedition SUV details (matches user's reference photo!)
+    if (spec.archetype === 'offroad_suv') {
+      const whiteRoofMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45, metalness: 0.12 });
+      const darkRackMat = new THREE.MeshStandardMaterial({ color: '#14171c', roughness: 0.65, metalness: 0.72 });
+
+      // Crisp white upper expedition cabin + hardtop roof over red lower body
+      const suvBox = new THREE.Mesh(new THREE.BoxGeometry(W * 0.88, 0.68, L * 0.58), whiteRoofMat);
+      suvBox.position.set(0, deckH + 0.34, 0.52);
+      suvBox.castShadow = true;
+      const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(W * 0.62, 0.36, 0.06), ventMat);
+      rearGlass.position.set(0, deckH + 0.40, 0.52 + L * 0.29 + 0.01);
+      bodyGroup.add(suvBox, rearGlass);
+
+      // Black steel roof luggage rack + rolled Kashmiri patterned carpet/luggage
+      const rackBase = new THREE.Mesh(new THREE.BoxGeometry(W * 0.78, 0.05, L * 0.46), darkRackMat);
+      rackBase.position.set(0, deckH + 0.72, 0.44);
+      const rugCanvas = document.createElement('canvas');
+      rugCanvas.width = 128; rugCanvas.height = 32;
+      const rg = rugCanvas.getContext('2d')!;
+      rg.fillStyle = '#7c2d12'; rg.fillRect(0, 0, 128, 32);
+      rg.fillStyle = '#facc15';
+      for (let x = 0; x < 128; x += 16) { rg.fillRect(x + 4, 6, 8, 20); }
+      rg.fillStyle = '#f8fafc';
+      for (let x = 8; x < 128; x += 16) { rg.fillRect(x, 12, 4, 8); }
+      const rugTex = new THREE.CanvasTexture(rugCanvas); rugTex.colorSpace = THREE.SRGBColorSpace;
+      const rugBox = new THREE.Mesh(new THREE.BoxGeometry(W * 0.68, 0.22, L * 0.36), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.9 }));
+      rugBox.position.set(0, deckH + 0.85, 0.46);
+      bodyGroup.add(rackBase, rugBox);
+
+      // Rear-mounted spare tire with bold "12" expedition cover!
+      const spareTire = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.26, 20), tireMat);
+      spareTire.rotation.x = Math.PI / 2;
+      spareTire.position.set(0, deckH + 0.04, hl + 0.14);
+      const c12 = document.createElement('canvas');
+      c12.width = 128; c12.height = 128;
+      const cx12 = c12.getContext('2d')!;
+      cx12.fillStyle = '#f1f5f9'; cx12.beginPath(); cx12.arc(64, 64, 60, 0, Math.PI * 2); cx12.fill();
+      cx12.fillStyle = '#111827'; cx12.font = 'bold 64px sans-serif'; cx12.textAlign = 'center'; cx12.textBaseline = 'middle';
+      cx12.fillText('12', 64, 68);
+      const tex12 = new THREE.CanvasTexture(c12); tex12.colorSpace = THREE.SRGBColorSpace;
+      const cover12 = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), new THREE.MeshBasicMaterial({ map: tex12 }));
+      cover12.position.set(0, deckH + 0.04, hl + 0.28);
+      bodyGroup.add(spareTire, cover12);
+
+      // HORN OK PLEASE rear bumper + JK 01 KR 12 plate!
+      const hCanvas = document.createElement('canvas');
+      hCanvas.width = 256; hCanvas.height = 48;
+      const hCtx = hCanvas.getContext('2d')!;
+      hCtx.fillStyle = '#111827'; hCtx.fillRect(0, 0, 256, 48);
+      hCtx.fillStyle = '#facc15'; hCtx.font = 'bold 24px sans-serif'; hCtx.textAlign = 'center'; hCtx.textBaseline = 'middle';
+      hCtx.fillText('HORN OK PLEASE', 128, 25);
+      const hTex = new THREE.CanvasTexture(hCanvas); hTex.colorSpace = THREE.SRGBColorSpace;
+      const hornBumper = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.72, 0.22), new THREE.MeshBasicMaterial({ map: hTex }));
+      hornBumper.position.set(0, 0.42, hl + 0.14);
+      bodyGroup.add(hornBumper);
+
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = 160; pCanvas.height = 40;
+      const pCtx = pCanvas.getContext('2d')!;
+      pCtx.fillStyle = '#f8fafc'; pCtx.fillRect(0, 0, 160, 40);
+      pCtx.fillStyle = '#111827'; pCtx.font = 'bold 22px monospace'; pCtx.textAlign = 'center'; pCtx.textBaseline = 'middle';
+      pCtx.fillText('JK 01 KR 12', 80, 22);
+      const pTex = new THREE.CanvasTexture(pCanvas); pTex.colorSpace = THREE.SRGBColorSpace;
+      const jkPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.13), new THREE.MeshBasicMaterial({ map: pTex }));
+      jkPlate.position.set(-0.56, 0.56, hl + 0.11);
+      bodyGroup.add(jkPlate);
+
+      // Left-rear off-road whip antenna flag
+      const whip = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 1.35, 6), darkRackMat);
+      whip.position.set(-hw * 0.86, deckH + 1.0, hl - 0.14);
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.18, 0.28), caliperMat);
+      flag.position.set(-hw * 0.86, deckH + 1.56, hl - 0.02);
+      bodyGroup.add(whip, flag);
+    }
+
     // === 4) SIGNATURE HEADLIGHTS & TAILLIGHTS ===
     const headlightMeshes: THREE.Mesh[] = [];
     const hlY = isBugatti ? 0.52 : 0.44;
@@ -630,7 +707,21 @@ export class VehicleLoader {
     bodyGroup.add(rearFascia);
 
     const rearLightZ = hl + 0.08;
-    if (isBugatti) {
+    if (spec.archetype === 'offroad_suv') {
+      // Classic round rugged expedition tail lights on outer corners (leaves JK plate & "12" wheel clean!)
+      for (const side of [-1, 1]) {
+        const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 14), brakeLightMat);
+        lamp.rotation.x = Math.PI / 2;
+        lamp.position.set(side * (hw * 0.78), deckH - 0.12, rearLightZ + 0.01);
+        const turnLamp = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.065, 0.065, 0.08, 12),
+          new THREE.MeshBasicMaterial({ color: '#f59e0b' })
+        );
+        turnLamp.rotation.x = Math.PI / 2;
+        turnLamp.position.set(side * (hw * 0.78), deckH - 0.29, rearLightZ + 0.01);
+        bodyGroup.add(lamp, turnLamp);
+      }
+    } else if (isBugatti) {
       const bar = new THREE.Mesh(new THREE.BoxGeometry(W * 0.84, 0.058, 0.08), brakeLightMat);
       bar.position.set(0, deckH - 0.21, rearLightZ);
       bodyGroup.add(bar);

@@ -38,6 +38,7 @@ export interface GarageUICallbacks {
   onToggleLang: () => void;
   onInstallApp: () => void;
   onStartPlay: (mode: PlayMode) => void;
+  onStartKashmir: () => void;
   onSteeringMode: (m: SteeringMode) => void;
 }
 
@@ -74,6 +75,10 @@ export class GarageUI {
     this.render(save);
   }
 
+  public setActiveTab(tab: GarageTab): void {
+    this.activeTab = tab;
+  }
+
   private defaultPaintFor(save: SaveData, car: CarSpec): PaintSelection {
     return save.carPaints[car.id] ?? {
       color: car.defaultColor,
@@ -102,12 +107,13 @@ export class GarageUI {
     const isUnlocked = save.unlockedCars.includes(c.id) || c.priceCredits === 0;
     const canAfford = save.credits >= c.priceCredits;
     const selLevel = LEVELS.find((l) => l.level === save.selectedLevel) ?? LEVELS[0];
+    const carIdx = Math.max(0, this.cars.findIndex((item) => item.id === c.id));
 
     this.layer.innerHTML = `
       <div class="garage-header">
         <div class="garage-brand">
           <h1>SHUTO<span>HORIZON</span></h1>
-          <p>10 Levels • Time Attack • Knockout • 8 Supercars • Tuning</p>
+          <p>10 Levels • Kashmir Pass • Tokyo • Jaipur • ${this.cars.length} Cars</p>
         </div>
         <div class="garage-header-right">
           <button class="install-app-btn subtle" id="garage-lang-btn" type="button">${lang === 'hi' ? 'हिंदी' : 'EN'}</button>
@@ -134,7 +140,7 @@ export class GarageUI {
         <div class="garage-panel compact-hub">
           <div class="hub-tabs quad">
             <button type="button" class="hub-tab-btn ${this.activeTab === 'levels' ? 'active' : ''}" data-tab="levels">LEVELS</button>
-            <button type="button" class="hub-tab-btn ${this.activeTab === 'cars' ? 'active' : ''}" data-tab="cars">CARS (8)</button>
+            <button type="button" class="hub-tab-btn ${this.activeTab === 'cars' ? 'active' : ''}" data-tab="cars">CARS (${this.cars.length})</button>
             <button type="button" class="hub-tab-btn ${this.activeTab === 'modes' ? 'active' : ''}" data-tab="modes">MODES</button>
             <button type="button" class="hub-tab-btn ${this.activeTab === 'trophies' ? 'active' : ''}" data-tab="trophies">🏆 ${save.unlockedAchievements.length}/${ACHIEVEMENTS.length}</button>
           </div>
@@ -150,7 +156,11 @@ export class GarageUI {
 
       <div class="garage-footer">
         <div class="garage-selected-strip">
-          <span class="sel-car-name">${c.name}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="bg-pill" id="footer-prev-car" title="Previous Car">◀</button>
+            <span class="sel-car-name">${c.name} <small style="opacity:0.65;font-weight:500;">(${carIdx + 1}/${this.cars.length})</small></span>
+            <button type="button" class="bg-pill" id="footer-next-car" title="Next Car">▶</button>
+          </div>
           <span class="sel-car-meta">${c.drivetrain} • ${c.topSpeedKmh} km/h • ${isUnlocked ? tr(lang, 'ready') : `${c.priceCredits.toLocaleString()} CR`}</span>
         </div>
         <div class="garage-cta-group">
@@ -158,6 +168,7 @@ export class GarageUI {
             <button type="button" class="bg-pill ${save.garageBackdrop === b ? 'active' : ''}" data-backdrop="${b}">${b === 'studio' ? 'DARK' : b === 'rooftop' ? 'SUNSET' : 'DAY'}</button>
           `).join('')}
           ${isUnlocked ? `
+            <button type="button" class="city-cta-btn" id="footer-kashmir-btn" style="background:linear-gradient(135deg,#2b6cb0,#0f172a);border:1px solid #93c5fd;color:#fff;">🏔 KASHMIR</button>
             <button type="button" class="city-cta-btn tokyo" id="footer-tokyo-btn">🗼 ${tr(lang, 'tokyoCity')}</button>
             <button type="button" class="city-cta-btn jaipur" id="footer-jaipur-btn">🏰 ${tr(lang, 'jaipurCity')}</button>
           ` : ''}
@@ -452,6 +463,17 @@ export class GarageUI {
     this.layer.querySelector('#garage-free-btn')?.addEventListener('click', () => this.cb.onStartPlay('freeroam'));
     this.layer.querySelector('#mode-time-btn')?.addEventListener('click', () => this.cb.onStartPlay('time_attack'));
     this.layer.querySelector('#mode-ko-btn')?.addEventListener('click', () => this.cb.onStartPlay('knockout'));
+    const cycleCar = (delta: number) => {
+      const idx = Math.max(0, this.cars.findIndex((item) => item.id === this.currentCar.id));
+      const next = this.cars[(idx + delta + this.cars.length) % this.cars.length];
+      this.currentCar = next;
+      this.currentPaint = this.defaultPaintFor(save, next);
+      this.cb.onSelectCar(next.id);
+      this.render(save);
+    };
+    this.layer.querySelector('#footer-prev-car')?.addEventListener('click', () => cycleCar(-1));
+    this.layer.querySelector('#footer-next-car')?.addEventListener('click', () => cycleCar(1));
+    this.layer.querySelector('#footer-kashmir-btn')?.addEventListener('click', () => this.cb.onStartKashmir());
     this.layer.querySelector('#footer-tokyo-btn')?.addEventListener('click', () => this.cb.onStartPlay('tokyo_city'));
     this.layer.querySelector('#footer-jaipur-btn')?.addEventListener('click', () => this.cb.onStartPlay('jaipur_city'));
     this.layer.querySelector('#mode-tokyo-btn')?.addEventListener('click', () => this.cb.onStartPlay('tokyo_city'));

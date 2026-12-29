@@ -310,7 +310,7 @@ export class GameEngine {
       onCycleTraffic: () => this.cycleTraffic(),
       onToggleMute: () => this.toggleMute(),
       onToggleTransmission: () => this.toggleTransmission(),
-      onGarage: () => this.enterGarage(),
+      onGarage: () => this.enterGarage('cars'),
       onPause: () => this.togglePause(),
     });
 
@@ -331,6 +331,12 @@ export class GameEngine {
       onToggleLang: () => this.toggleLanguage(),
       onInstallApp: () => void this.installApp(),
       onStartPlay: (pm) => this.startSession(pm),
+      onStartKashmir: () => {
+        this.currentHighwayId = 'kashmir_valley';
+        this.currentWeather = 'snow';
+        this.saveManager.update({ selectedHighway: 'kashmir_valley', weather: 'snow' });
+        this.startSession('freeroam');
+      },
       onSteeringMode: (m) => void this.setSteeringMode(m),
     });
 
@@ -679,10 +685,12 @@ export class GameEngine {
     const qCfg = QUALITY_PRESETS[this.currentQuality];
 
     const fogScale = this.isCityMode() ? 0.55 : hwCfg.fogDensityScale;
-    this.driveScene.fog = new THREE.FogExp2(wCfg.fogColor, wCfg.fogDensity * fogScale);
-    this.driveScene.background = new THREE.Color(wCfg.fogColor);
-    this.sunLight.color.set(wCfg.sunColor);
-    this.sunLight.intensity = wCfg.sunIntensity;
+    const isKashmir = hwCfg.biome === 'kashmir_snow';
+    const effFogColor = isKashmir && !wCfg.isNight ? '#ead9c2' : wCfg.fogColor;
+    this.driveScene.fog = new THREE.FogExp2(effFogColor, wCfg.fogDensity * fogScale);
+    this.driveScene.background = new THREE.Color(effFogColor);
+    this.sunLight.color.set(isKashmir && !wCfg.isNight ? '#ffe3b0' : wCfg.sunColor);
+    this.sunLight.intensity = isKashmir && !wCfg.isNight ? 2.85 : wCfg.sunIntensity;
     this.hemiLight.color.set(wCfg.hemiSky);
     this.hemiLight.groundColor.set(wCfg.hemiGround);
     this.hemiLight.intensity = wCfg.hemiIntensity;
@@ -773,7 +781,8 @@ export class GameEngine {
     );
   }
 
-  public enterGarage(): void {
+  public enterGarage(initialTab?: 'levels' | 'cars' | 'modes' | 'trophies'): void {
+    if (initialTab) this.garageUI.setActiveTab(initialTab);
     this.saveDriveProgress();
     this.disposeCityWorld();
     this.setHighwayVisible(true);

@@ -807,13 +807,14 @@ export function populateChunkProps(
       group.add(turb);
       palette.turbineRotors.push(rotor);
     }
-  } else if (config.biome === 'snow_alpine') {
-    const treeCount = Math.max(6, Math.round(13 * propDensity));
+  } else if (config.biome === 'snow_alpine' || config.biome === 'kashmir_snow') {
+    const isKashmir = config.biome === 'kashmir_snow';
+    const treeCount = Math.max(7, Math.round((isKashmir ? 15 : 13) * propDensity));
     for (let ti = 0; ti < treeCount; ti++) {
       const r1 = hash(chunkIndex * 15.1 + ti * 3.7);
       const side = ti % 2 === 0 ? -1 : 1;
       const f = frames[Math.min(frames.length - 1, Math.floor((ti / treeCount) * frames.length))];
-      const dist = halfWidth + 4.4 + r1 * 22;
+      const dist = halfWidth + (isKashmir ? 6.5 : 4.4) + r1 * 24;
 
       const tree = new THREE.Group();
       const trunk = new THREE.Mesh(palette.trunkGeo, palette.trunkMat);
@@ -825,17 +826,45 @@ export function populateChunkProps(
       const snowTop = new THREE.Mesh(palette.pineTopGeo, palette.snowCapMat);
       snowTop.position.y = 7.9;
       tree.add(trunk, t1, t2, snowTop);
-      tree.scale.setScalar(0.8 + r1 * 0.55);
+      tree.scale.setScalar((isKashmir ? 1.05 : 0.8) + r1 * 0.65);
       tree.position.copy(f.position).addScaledVector(f.right, side * dist);
       tree.position.y -= 0.8;
       group.add(tree);
     }
 
+    // Cozy Kashmiri wooden chalets with warm glowing amber windows & thick snow-covered pitched roofs!
+    if (isKashmir && chunkIndex % 2 === 0) {
+      for (const side of [-1, 1]) {
+        if (hash(chunkIndex * 5.7 + side * 3.1) > 0.72) continue;
+        const cabin = new THREE.Group();
+        const wall = new THREE.Mesh(palette.boxGeo, palette.trunkMat);
+        wall.scale.set(6.8, 3.6, 5.2);
+        wall.position.y = 1.8;
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 2.8, 4), palette.snowCapMat);
+        roof.rotation.y = Math.PI / 4;
+        roof.scale.set(1.12, 1.0, 0.92);
+        roof.position.y = 4.9;
+        // Glowing warm cozy cabin windows facing the snow road
+        const winMat = new THREE.MeshBasicMaterial({ color: '#ffbe55' });
+        for (const wx of [-1.6, 1.6]) {
+          const win = new THREE.Mesh(palette.boxGeo, winMat);
+          win.scale.set(1.05, 1.05, 5.34);
+          win.position.set(wx, 1.85, 0);
+          cabin.add(win);
+        }
+        cabin.add(wall, roof);
+        cabin.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 11 + hash(chunkIndex + side) * 7));
+        cabin.position.y -= 0.3;
+        cabin.rotation.y = mid.yaw + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+        group.add(cabin);
+      }
+    }
+
     for (const side of [-1, 1]) {
       const r = hash(chunkIndex * 23.1 + side * 9.3);
       const peak = new THREE.Mesh(palette.snowMtnGeo, palette.mountainVertexMat);
-      const sXZ = 0.92 + r * 0.85;
-      const sY = 0.95 + r * 1.15;
+      const sXZ = (isKashmir ? 1.1 : 0.92) + r * 0.95;
+      const sY = (isKashmir ? 1.2 : 0.95) + r * 1.25;
       peak.scale.set(sXZ, sY, sXZ * 1.12);
       peak.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 52 + r * 30));
       peak.position.y += sY * 29 - 24;

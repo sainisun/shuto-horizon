@@ -316,6 +316,115 @@ export class ProceduralTextures {
     return set;
   }
 
+  public getSnowRoadTextures(lanes: number): PBRTextureSet {
+    const key = `kashmir_snow_${lanes}`;
+    const existing = this.asphaltCache.get(key);
+    if (existing) return existing;
+
+    const w = 1024;
+    const h = 512;
+    const [albedoC, aCtx] = createCanvas(w, h);
+    const [roughC, rCtx] = createCanvas(w, h);
+    const [emissiveC, eCtx] = createCanvas(w, h);
+    const heights = new Float32Array(w * h);
+
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    const drawSnowRuts = () => {
+      // Soft icy blue snow banks at both shoulders
+      const lGrad = aCtx.createLinearGradient(0, 0, w * 0.16, 0);
+      lGrad.addColorStop(0, 'rgba(130, 152, 188, 0.72)');
+      lGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      aCtx.fillStyle = lGrad;
+      aCtx.fillRect(0, 0, w * 0.16, h);
+      const rGrad = aCtx.createLinearGradient(w, 0, w * 0.84, 0);
+      rGrad.addColorStop(0, 'rgba(130, 152, 188, 0.72)');
+      rGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      aCtx.fillStyle = rGrad;
+      aCtx.fillRect(w * 0.84, 0, w * 0.16, h);
+
+      // Slushy carved dark-grey/blue tire tracks down each lane (matches Kashmir photo!)
+      const usableW = 0.82;
+      const shoulder = 0.09;
+      for (let i = 0; i < lanes; i++) {
+        const lx = w * (shoulder + (usableW * i) / lanes);
+        const lw = (w * usableW) / lanes;
+        for (const tOff of [0.27, 0.73]) {
+          const cx = lx + lw * tOff;
+          const tg = aCtx.createLinearGradient(cx - 22, 0, cx + 22, 0);
+          tg.addColorStop(0, 'rgba(72, 82, 102, 0)');
+          tg.addColorStop(0.5, 'rgba(68, 76, 94, 0.56)');
+          tg.addColorStop(1, 'rgba(72, 82, 102, 0)');
+          aCtx.fillStyle = tg;
+          aCtx.fillRect(cx - 22, 0, 44, h);
+
+          // Glossy packed ice roughness inside tire ruts
+          rCtx.fillStyle = 'rgba(72, 72, 72, 0.65)';
+          rCtx.fillRect(cx - 12, 0, 24, h);
+        }
+      }
+      // Faint warm amber center marker line peeking through snow
+      const midX = w * 0.5;
+      aCtx.fillStyle = 'rgba(245, 190, 80, 0.42)';
+      for (let y = 0; y < h; y += 96) {
+        aCtx.fillRect(midX - 3, y + 10, 6, 48);
+      }
+    };
+
+    aCtx.fillStyle = '#e7edf5';
+    aCtx.fillRect(0, 0, w, h);
+    rCtx.fillStyle = '#c8c8c8';
+    rCtx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 4) {
+      for (let x = 0; x < w; x += 4) {
+        heights[y * w + x] = hash2d(x * 0.25, y * 0.25);
+      }
+    }
+    drawSnowRuts();
+
+    const map = new THREE.CanvasTexture(albedoC);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAniso;
+
+    const roughnessMap = new THREE.CanvasTexture(roughC);
+    roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+    roughnessMap.anisotropy = this.maxAniso;
+
+    const emissiveMap = new THREE.CanvasTexture(emissiveC);
+    emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, 0.9);
+
+    Promise.all([
+      loadPhotoImage('./textures/snow/color.webp'),
+      loadPhotoImage('./textures/snow/normal.webp'),
+    ]).then(([colImg, normImg]) => {
+      if (colImg) {
+        aCtx.drawImage(colImg, 0, 0, w, h);
+        aCtx.fillStyle = 'rgba(248, 240, 224, 0.16)';
+        aCtx.fillRect(0, 0, w, h);
+        drawSnowRuts();
+        map.needsUpdate = true;
+      }
+      if (normImg) {
+        const nCanvas = normalMap.image as HTMLCanvasElement;
+        const nCtx = nCanvas.getContext('2d');
+        if (nCtx) {
+          nCtx.drawImage(normImg, 0, 0, nCanvas.width, nCanvas.height);
+          normalMap.needsUpdate = true;
+        }
+      }
+    });
+
+    const set: PBRTextureSet = { map, normalMap, roughnessMap, emissiveMap };
+    this.asphaltCache.set(key, set);
+    return set;
+  }
+
   public getConcreteTextures(): PBRTextureSet {
     if (this.concreteSet) return this.concreteSet;
     const w = 512;

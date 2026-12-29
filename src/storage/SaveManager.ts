@@ -12,8 +12,8 @@ export const DEFAULT_UPGRADES: CarUpgrades = {
 const DEFAULT_SAVE: SaveData = {
   lifetimeDistanceKm: 0,
   credits: 1800,
-  // Balanced progression: start with nimble street GT + V8 muscle; unlock top hypercars!
-  unlockedCars: ['kuroha_gt', 'korsara_v12'],
+  // Balanced progression: 4 diverse starter vehicles (GT, V12, Kashmir 4x4 SUV, V8 Muscle) ready immediately!
+  unlockedCars: ['kuroha_gt', 'korsara_v12', 'kashmir_4x4', 'bravura_v8'],
   carUpgrades: {},
   unlockedLevel: 1,
   selectedLevel: 1,
@@ -33,6 +33,7 @@ const DEFAULT_SAVE: SaveData = {
     green_valley: 0,
     desert_hot: 0,
     alpine_snow: 0,
+    kashmir_valley: 0,
     osaka: 0,
   },
   bestNearMissStreak: 0,
@@ -42,7 +43,7 @@ const DEFAULT_SAVE: SaveData = {
   garageBackdrop: 'studio',
   weather: 'night',
   trafficDensity: 'light',
-  quality: 'high',
+  quality: 'medium',
   volume: 0.72,
   muted: false,
   musicEnabled: true,
@@ -71,13 +72,14 @@ export class SaveManager {
       const raw = window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem('shuto_horizon_save_v2');
       if (!raw) return structuredClone(DEFAULT_SAVE);
       const parsed = JSON.parse(raw) as Partial<SaveData>;
-      const validCars = new Set<string>(['veyra_w16', 'korsara_v12', 'kuroha_gt', 'tempesta_v10', 'voltara_ev', 'solare_f88', 'bravura_v8', 'aetheris_x1']);
+      const validCars = new Set<string>(['veyra_w16', 'korsara_v12', 'kuroha_gt', 'kashmir_4x4', 'tempesta_v10', 'voltara_ev', 'solare_f88', 'bravura_v8', 'aetheris_x1']);
       const selectedCar = parsed.selectedCar && validCars.has(parsed.selectedCar) ? parsed.selectedCar : DEFAULT_SAVE.selectedCar;
       const unlockedCars = Array.isArray(parsed.unlockedCars)
         ? parsed.unlockedCars.filter((c): c is CarId => validCars.has(c))
         : [...DEFAULT_SAVE.unlockedCars];
-      if (!unlockedCars.includes('kuroha_gt')) unlockedCars.push('kuroha_gt');
-      if (!unlockedCars.includes('korsara_v12')) unlockedCars.push('korsara_v12');
+      for (const freeId of ['kuroha_gt', 'korsara_v12', 'kashmir_4x4', 'bravura_v8'] as CarId[]) {
+        if (!unlockedCars.includes(freeId)) unlockedCars.push(freeId);
+      }
 
       return {
         ...structuredClone(DEFAULT_SAVE),

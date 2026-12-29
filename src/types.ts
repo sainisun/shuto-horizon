@@ -1,16 +1,17 @@
-export type HighwayId = 'shuto' | 'wangan' | 'hakone' | 'green_valley' | 'desert_hot' | 'alpine_snow' | 'osaka';
+export type HighwayId = 'shuto' | 'wangan' | 'hakone' | 'green_valley' | 'desert_hot' | 'alpine_snow' | 'kashmir_valley' | 'osaka';
 export type CityMapId = 'tokyo_city' | 'jaipur_city';
 export type SteeringMode = 'buttons' | 'tilt' | 'wheel';
 export type CarId =
   | 'veyra_w16'
   | 'korsara_v12'
   | 'kuroha_gt'
+  | 'kashmir_4x4'
   | 'tempesta_v10'
   | 'voltara_ev'
   | 'solare_f88'
   | 'bravura_v8'
   | 'aetheris_x1';
-export type CarArchetype = 'hyper_curve' | 'wedge_v12' | 'track_gt' | 'jdm_coupe' | 'muscle_gt';
+export type CarArchetype = 'hyper_curve' | 'wedge_v12' | 'track_gt' | 'jdm_coupe' | 'muscle_gt' | 'offroad_suv';
 export type WeatherMode = 'day' | 'sunset' | 'hot_sunny' | 'snow' | 'night' | 'night_rain';
 export type TrafficDensity = 'empty' | 'light' | 'medium' | 'heavy';
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
@@ -88,7 +89,7 @@ export interface CarSpec {
   };
 }
 
-export type BiomeType = 'city' | 'coastal' | 'mountain_green' | 'desert' | 'snow_alpine';
+export type BiomeType = 'city' | 'coastal' | 'mountain_green' | 'desert' | 'snow_alpine' | 'kashmir_snow';
 
 export interface HighwayConfig {
   id: HighwayId;

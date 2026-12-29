@@ -20,6 +20,7 @@ export interface TrafficVehicle {
   kind: TrafficKind;
   group: THREE.Group;
   proceduralGroup: THREE.Group;
+  overlayGroup: THREE.Group;
   brakeMat: THREE.MeshStandardMaterial;
   tailPoolMat: THREE.MeshBasicMaterial;
   leftSignalMat: THREE.MeshBasicMaterial;
@@ -143,19 +144,20 @@ export class TrafficManager {
           const model = gltf.scene;
           model.traverse((obj) => {
             if (obj instanceof THREE.Mesh) {
-              obj.castShadow = true;
-              obj.receiveShadow = true;
+              // Skip heavy traffic shadow casting to eliminate mobile stuttering
+              obj.castShadow = false;
+              obj.receiveShadow = false;
               const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
               for (const m of mats) {
                 if (m instanceof THREE.MeshStandardMaterial) {
-                  m.envMapIntensity = 1.45;
+                  m.envMapIntensity = 0.85;
                   m.needsUpdate = true;
                 }
               }
             }
           });
 
-          // Normalize orientation, scale proportionally to highway simulator length, center X/Z, sit on Y=0
+          // Normalize orientation with UNIFORM scaling so wheels stay round and proportions look natural!
           const wrapper = new THREE.Group();
           model.rotation.y = cfg.rotY;
           wrapper.add(model);
@@ -167,26 +169,19 @@ export class TrafficManager {
           box.getCenter(center);
 
           if (size.z > 0.01 && size.x > 0.01) {
-            const sx = spec.w / size.x;
-            const sy = spec.h / Math.max(0.01, size.y);
-            const sz = spec.l / size.z;
-            // Blend uniform & exact footprint scale so vehicles fill lane realistically without distortion
-            const uni = (sx * 0.35 + sz * 0.65);
-            wrapper.scale.set(
-              THREE.MathUtils.lerp(uni, sx, 0.45),
-              THREE.MathUtils.lerp(uni, sy, 0.55),
-              THREE.MathUtils.lerp(uni, sz, 0.65)
-            );
+            const uniformScale = Math.min(spec.l / size.z, (spec.w * 1.18) / size.x);
+            wrapper.scale.setScalar(uniformScale);
             wrapper.position.set(
-              -center.x * wrapper.scale.x,
-              -box.min.y * wrapper.scale.y,
-              -center.z * wrapper.scale.z
+              -center.x * uniformScale,
+              -box.min.y * uniformScale,
+              -center.z * uniformScale
             );
 
             for (const v of this.pool) {
               if (v.kind !== kind) continue;
               const inst = wrapper.clone(true);
               v.proceduralGroup.visible = false;
+              v.overlayGroup.visible = false;
               v.group.add(inst);
             }
           }
@@ -465,11 +460,15 @@ export class TrafficManager {
     for (const c of toMove) proceduralGroup.add(c);
     group.add(proceduralGroup);
 
-    // Headlights, Taillights, Wet-Asphalt Tail Reflection Pool, Plates & Turn signals
+    // Blocky procedural overlays (hidden automatically once real PBR GLB loads!)
+    const overlayGroup = new THREE.Group();
+    group.add(overlayGroup);
+
+    // Headlights, Taillights, Plates & Turn signals
     if (kind !== 'bike') {
       const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.19), this.plateMat);
       rearPlate.position.set(0, 0.62, spec.l * 0.5 + 0.04);
-      group.add(rearPlate);
+      overlayGroup.add(rearPlate);
     }
 
     const tailPoolMat = new THREE.MeshBasicMaterial({
@@ -491,11 +490,11 @@ export class TrafficManager {
       hl.position.set(lx, 0.72, -spec.l * 0.5 - 0.03);
       const tl = new THREE.Mesh(new THREE.BoxGeometry(kind === 'bike' ? 0.24 : 0.54, 0.18, 0.10), brakeMat);
       tl.position.set(lx, 0.76, spec.l * 0.5 + 0.03);
-      group.add(hl, tl);
+      overlayGroup.add(hl, tl);
       if (kind !== 'bike') {
         const sig = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.14, 0.11), side < 0 ? leftSignalMat : rightSignalMat);
         sig.position.set(side * (spec.w * 0.46), 0.76, spec.l * 0.5 + 0.035);
-        group.add(sig);
+        overlayGroup.add(sig);
       }
     }
 
@@ -504,6 +503,7 @@ export class TrafficManager {
       kind,
       group,
       proceduralGroup,
+      overlayGroup,
       brakeMat,
       tailPoolMat,
       leftSignalMat,
