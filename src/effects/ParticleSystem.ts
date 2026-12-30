@@ -120,6 +120,34 @@ export class ParticleSystem {
     p.color.setRGB(0.45, 0.47, 0.52);
   }
 
+  public emitDust(origin: THREE.Vector3, intensity = 1): void {
+    const count = intensity > 1.2 ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const p = this.alloc();
+      p.kind = 'smoke';
+      p.life = 0;
+      p.maxLife = 0.75 + Math.random() * 0.65;
+      p.pos.set(
+        origin.x + (Math.random() - 0.5) * 0.85,
+        origin.y + Math.random() * 0.25,
+        origin.z + (Math.random() - 0.5) * 0.85
+      );
+      p.vel.set(
+        (Math.random() - 0.5) * 2.8,
+        1.1 + Math.random() * 2.2 * intensity,
+        (Math.random() - 0.5) * 2.2
+      );
+      p.gravity = 0.45;
+      p.size = (1.65 + Math.random() * 1.1) * Math.min(2.2, intensity);
+      // Warm sunlit ochre-brown dust haze (pops beautifully against green jungle!)
+      p.color.setRGB(
+        0.72 + Math.random() * 0.14,
+        0.56 + Math.random() * 0.12,
+        0.34 + Math.random() * 0.10
+      );
+    }
+  }
+
   public emitSpray(origin: THREE.Vector3, count = 1): void {
     for (let i = 0; i < count; i++) {
       const p = this.alloc();

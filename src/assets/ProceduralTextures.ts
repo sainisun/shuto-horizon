@@ -425,6 +425,131 @@ export class ProceduralTextures {
     return set;
   }
 
+  public getDirtRoadTextures(lanes: number): PBRTextureSet {
+    const key = `jungle_dirt_${lanes}`;
+    const existing = this.asphaltCache.get(key);
+    if (existing) return existing;
+
+    const w = 1024;
+    const h = 512;
+    const [albedoC, aCtx] = createCanvas(w, h);
+    const [roughC, rCtx] = createCanvas(w, h);
+    const [emissiveC, eCtx] = createCanvas(w, h);
+    const heights = new Float32Array(w * h);
+
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    const drawDirtDetails = () => {
+      // Grassy overgrown mossy dirt shoulders on left/right edges
+      const lg = aCtx.createLinearGradient(0, 0, w * 0.16, 0);
+      lg.addColorStop(0, 'rgba(46, 82, 34, 0.92)');
+      lg.addColorStop(0.55, 'rgba(72, 92, 42, 0.55)');
+      lg.addColorStop(1, 'rgba(130, 92, 54, 0)');
+      aCtx.fillStyle = lg;
+      aCtx.fillRect(0, 0, w * 0.16, h);
+      const rg = aCtx.createLinearGradient(w, 0, w * 0.84, 0);
+      rg.addColorStop(0, 'rgba(46, 82, 34, 0.92)');
+      rg.addColorStop(0.55, 'rgba(72, 92, 42, 0.55)');
+      rg.addColorStop(1, 'rgba(130, 92, 54, 0)');
+      aCtx.fillStyle = rg;
+      aCtx.fillRect(w * 0.84, 0, w * 0.16, h);
+
+      // Deep carved wheel ruts & dusty ochre mounds
+      const usableW = 0.78;
+      const shoulder = 0.11;
+      for (let i = 0; i < lanes; i++) {
+        const lx = w * (shoulder + (usableW * i) / lanes);
+        const lw = (w * usableW) / lanes;
+        for (const tOff of [0.28, 0.72]) {
+          const cx = lx + lw * tOff;
+          const tg = aCtx.createLinearGradient(cx - 30, 0, cx + 30, 0);
+          tg.addColorStop(0, 'rgba(92, 62, 36, 0)');
+          tg.addColorStop(0.5, 'rgba(68, 44, 24, 0.62)');
+          tg.addColorStop(1, 'rgba(92, 62, 36, 0)');
+          aCtx.fillStyle = tg;
+          aCtx.fillRect(cx - 30, 0, 60, h);
+        }
+      }
+
+      // Scattered potholes & rough gravel patches ("ubad-khabad")
+      for (let p = 0; p < 28; p++) {
+        const px = 110 + hash2d(p * 3.7, 9.1) * (w - 220);
+        const py = hash2d(p * 8.3, 2.4) * h;
+        const rx = 18 + hash2d(p, 5.2) * 34;
+        const ry = 12 + hash2d(p, 1.9) * 20;
+        const pg = aCtx.createRadialGradient(px, py, 2, px, py, rx);
+        pg.addColorStop(0, 'rgba(42, 28, 16, 0.72)');
+        pg.addColorStop(0.6, 'rgba(78, 52, 30, 0.35)');
+        pg.addColorStop(1, 'rgba(130, 92, 54, 0)');
+        aCtx.fillStyle = pg;
+        aCtx.beginPath();
+        aCtx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+        aCtx.fill();
+      }
+      // Small dry pebbles/stones
+      for (let s = 0; s < 280; s++) {
+        const sx = 80 + hash2d(s * 1.3, 7.7) * (w - 160);
+        const sy = hash2d(s * 4.9, 3.1) * h;
+        const sz = 2 + hash2d(s, 9.3) * 4;
+        aCtx.fillStyle = s % 3 === 0 ? 'rgba(196, 166, 128, 0.55)' : 'rgba(64, 48, 32, 0.55)';
+        aCtx.fillRect(sx, sy, sz, sz * 0.8);
+      }
+    };
+
+    aCtx.fillStyle = '#9c7146';
+    aCtx.fillRect(0, 0, w, h);
+    rCtx.fillStyle = '#dcdcdc';
+    rCtx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 2) {
+      for (let x = 0; x < w; x += 2) {
+        heights[y * w + x] = hash2d(x * 0.3, y * 0.3);
+      }
+    }
+    drawDirtDetails();
+
+    const map = new THREE.CanvasTexture(albedoC);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAniso;
+
+    const roughnessMap = new THREE.CanvasTexture(roughC);
+    roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+    roughnessMap.colorSpace = THREE.NoColorSpace;
+
+    const emissiveMap = new THREE.CanvasTexture(emissiveC);
+    emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+    const normalMap = buildNormalFromHeight(heights, w, h, 2.2);
+
+    Promise.all([
+      loadPhotoImage('./textures/sand/color.webp'),
+      loadPhotoImage('./textures/sand/normal.webp'),
+    ]).then(([colImg, normImg]) => {
+      if (colImg) {
+        aCtx.drawImage(colImg, 0, 0, w, h);
+        // Tint sand toward rich warm Indian forest mud/dirt road!
+        aCtx.fillStyle = 'rgba(116, 72, 34, 0.44)';
+        aCtx.fillRect(0, 0, w, h);
+        drawDirtDetails();
+        map.needsUpdate = true;
+      }
+      if (normImg) {
+        const nCanvas = normalMap.image as HTMLCanvasElement;
+        const nCtx = nCanvas.getContext('2d');
+        if (nCtx) {
+          nCtx.drawImage(normImg, 0, 0, nCanvas.width, nCanvas.height);
+          normalMap.needsUpdate = true;
+        }
+      }
+    });
+
+    const set: PBRTextureSet = { map, normalMap, roughnessMap, emissiveMap };
+    this.asphaltCache.set(key, set);
+    return set;
+  }
+
   public getConcreteTextures(): PBRTextureSet {
     if (this.concreteSet) return this.concreteSet;
     const w = 512;

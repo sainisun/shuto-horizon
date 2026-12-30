@@ -39,6 +39,7 @@ export interface GarageUICallbacks {
   onInstallApp: () => void;
   onStartPlay: (mode: PlayMode) => void;
   onStartKashmir: () => void;
+  onStartJungle: () => void;
   onSteeringMode: (m: SteeringMode) => void;
 }
 
@@ -169,6 +170,7 @@ export class GarageUI {
           `).join('')}
           ${isUnlocked ? `
             <button type="button" class="city-cta-btn" id="footer-kashmir-btn" style="background:linear-gradient(135deg,#2b6cb0,#0f172a);border:1px solid #93c5fd;color:#fff;">🏔 KASHMIR</button>
+            <button type="button" class="city-cta-btn" id="footer-jungle-btn" style="background:linear-gradient(135deg,#3f6212,#14532d);border:1px solid #bef264;color:#fff;">🌴 JUNGLE</button>
             <button type="button" class="city-cta-btn tokyo" id="footer-tokyo-btn">🗼 ${tr(lang, 'tokyoCity')}</button>
             <button type="button" class="city-cta-btn jaipur" id="footer-jaipur-btn">🏰 ${tr(lang, 'jaipurCity')}</button>
           ` : ''}
@@ -474,6 +476,7 @@ export class GarageUI {
     this.layer.querySelector('#footer-prev-car')?.addEventListener('click', () => cycleCar(-1));
     this.layer.querySelector('#footer-next-car')?.addEventListener('click', () => cycleCar(1));
     this.layer.querySelector('#footer-kashmir-btn')?.addEventListener('click', () => this.cb.onStartKashmir());
+    this.layer.querySelector('#footer-jungle-btn')?.addEventListener('click', () => this.cb.onStartJungle());
     this.layer.querySelector('#footer-tokyo-btn')?.addEventListener('click', () => this.cb.onStartPlay('tokyo_city'));
     this.layer.querySelector('#footer-jaipur-btn')?.addEventListener('click', () => this.cb.onStartPlay('jaipur_city'));
     this.layer.querySelector('#mode-tokyo-btn')?.addEventListener('click', () => this.cb.onStartPlay('tokyo_city'));

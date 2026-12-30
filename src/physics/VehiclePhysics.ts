@@ -449,17 +449,22 @@ export class VehiclePhysics {
     this.prevRampHeight = groundY;
     this.prevRampSlope = rampSample.slope;
 
-    // 7) Suspension weight transfer (spring-damper pitch & roll)
+    // 7) Suspension weight transfer (spring-damper pitch & roll + rough jungle bumps!)
+    const isDirtTrail = spline.config.biome === 'jungle_dirt';
+    const bumpFactor = isDirtTrail && !this.airborne ? THREE.MathUtils.clamp(speedKmh / 95, 0, 1.35) : 0;
+    const dirtPitchBump = bumpFactor * (Math.sin(this.s * 0.55) * 0.032 + Math.sin(this.s * 1.43) * 0.018);
+    const dirtRollBump = bumpFactor * (Math.cos(this.s * 0.42 + this.lateral * 0.8) * 0.038 + Math.sin(this.s * 1.15) * 0.022);
+
     const targetPitch = this.airborne
       ? 0
-      : THREE.MathUtils.clamp(longAccel * -0.0046 + (this.nitroActive ? -0.015 : 0), -0.06, 0.06);
+      : THREE.MathUtils.clamp(longAccel * -0.0046 + (this.nitroActive ? -0.015 : 0) + dirtPitchBump, -0.09, 0.09);
     const pitchForce = (targetPitch - this.bodyPitch) * 68 - this.bodyPitchVel * 12;
     this.bodyPitchVel += pitchForce * dt;
     this.bodyPitch += this.bodyPitchVel * dt;
 
     const targetRoll = this.airborne
       ? 0
-      : THREE.MathUtils.clamp(steerInput * speedFactor * 0.055, -0.08, 0.08);
+      : THREE.MathUtils.clamp(steerInput * speedFactor * 0.055 + dirtRollBump, -0.11, 0.11);
     const rollForce = (targetRoll - this.bodyRoll) * 64 - this.bodyRollVel * 11;
     this.bodyRollVel += rollForce * dt;
     this.bodyRoll += this.bodyRollVel * dt;

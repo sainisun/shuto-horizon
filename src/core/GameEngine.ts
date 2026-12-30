@@ -337,6 +337,12 @@ export class GameEngine {
         this.saveManager.update({ selectedHighway: 'kashmir_valley', weather: 'snow' });
         this.startSession('freeroam');
       },
+      onStartJungle: () => {
+        this.currentHighwayId = 'jungle_trail';
+        this.currentWeather = 'day';
+        this.saveManager.update({ selectedHighway: 'jungle_trail', weather: 'day' });
+        this.startSession('freeroam');
+      },
       onSteeringMode: (m) => void this.setSteeringMode(m),
     });
 
@@ -686,11 +692,23 @@ export class GameEngine {
 
     const fogScale = this.isCityMode() ? 0.55 : hwCfg.fogDensityScale;
     const isKashmir = hwCfg.biome === 'kashmir_snow';
-    const effFogColor = isKashmir && !wCfg.isNight ? '#ead9c2' : wCfg.fogColor;
+    const isJungle = hwCfg.biome === 'jungle_dirt';
+    const effFogColor =
+      isKashmir && !wCfg.isNight
+        ? '#ead9c2'
+        : isJungle && !wCfg.isNight
+          ? '#a9b38f'
+          : wCfg.fogColor;
     this.driveScene.fog = new THREE.FogExp2(effFogColor, wCfg.fogDensity * fogScale);
     this.driveScene.background = new THREE.Color(effFogColor);
-    this.sunLight.color.set(isKashmir && !wCfg.isNight ? '#ffe3b0' : wCfg.sunColor);
-    this.sunLight.intensity = isKashmir && !wCfg.isNight ? 2.85 : wCfg.sunIntensity;
+    this.sunLight.color.set(
+      isKashmir && !wCfg.isNight
+        ? '#ffe3b0'
+        : isJungle && !wCfg.isNight
+          ? '#ffebb8'
+          : wCfg.sunColor
+    );
+    this.sunLight.intensity = isKashmir && !wCfg.isNight ? 2.85 : isJungle && !wCfg.isNight ? 2.95 : wCfg.sunIntensity;
     this.hemiLight.color.set(wCfg.hemiSky);
     this.hemiLight.groundColor.set(wCfg.hemiGround);
     this.hemiLight.intensity = wCfg.hemiIntensity;
@@ -1783,6 +1801,16 @@ export class GameEngine {
     if (!p.airborne && (isWet || isSnow) && p.getSpeedKmh() > 60 && !p.currentFrame.inTunnel) {
       this.particles.emitSpray(this.tmpVecA, isSnow ? 1.4 : 1);
       this.particles.emitSpray(this.tmpVecB, isSnow ? 1.4 : 1);
+    }
+    const isJungleDirt = HIGHWAYS[this.currentHighwayId].biome === 'jungle_dirt';
+    if (isJungleDirt && !p.airborne && p.getSpeedKmh() > 10) {
+      const dustPower = THREE.MathUtils.clamp(p.getSpeedKmh() / 85, 0.55, 1.8) + (skidActive ? 0.45 : 0);
+      this.particles.emitDust(this.tmpVecA, dustPower);
+      this.particles.emitDust(this.tmpVecB, dustPower);
+      // Slight dusty rumble vibration inside camera over rough kachha road!
+      if (Math.random() < 0.25) {
+        this.cameraRig.addShake(Math.min(0.18, p.getSpeedKmh() / 600));
+      }
     }
 
     this.dashUpdateTimer += dt;

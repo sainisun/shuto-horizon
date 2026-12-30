@@ -871,6 +871,74 @@ export function populateChunkProps(
       peak.rotation.y = r * Math.PI * 2;
       group.add(peak);
     }
+  } else if (config.biome === 'jungle_dirt') {
+    const bushMat = new THREE.MeshStandardMaterial({ color: '#1e5224', roughness: 0.95 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#24662c', roughness: 0.90 });
+    const rockMat = new THREE.MeshStandardMaterial({ color: '#5c5951', roughness: 0.96 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#5a3a22', roughness: 0.95 });
+
+    const treeCount = Math.max(10, Math.round(18 * propDensity));
+    for (let ti = 0; ti < treeCount; ti++) {
+      const r1 = hash(chunkIndex * 19.3 + ti * 4.1);
+      const r2 = hash(chunkIndex * 7.9 + ti * 6.7);
+      const side = ti % 2 === 0 ? -1 : 1;
+      const f = frames[Math.min(frames.length - 1, Math.floor((ti / treeCount) * frames.length))];
+      const dist = halfWidth + 4.8 + r1 * 22;
+
+      const tree = new THREE.Group();
+      // Thick tropical jungle trunk with wide leafy overhanging crown
+      const trunk = new THREE.Mesh(palette.trunkGeo, woodMat);
+      trunk.scale.set(1.25 + r2 * 0.6, 2.2 + r1 * 1.4, 1.25 + r2 * 0.6);
+      trunk.position.y = (2.2 + r1 * 1.4) * 1.6;
+      const crown1 = new THREE.Mesh(palette.sakuraGeo, canopyMat);
+      crown1.scale.set(1.9 + r1 * 0.8, 1.15, 1.9 + r2 * 0.8);
+      crown1.position.y = 7.4 + r1 * 3.8;
+      const crown2 = new THREE.Mesh(palette.sakuraGeo, bushMat);
+      crown2.scale.set(1.3, 0.95, 1.3);
+      crown2.position.set((r1 - 0.5) * 3.2, 8.8 + r1 * 3.2, (r2 - 0.5) * 3.2);
+      tree.add(trunk, crown1, crown2);
+      tree.position.copy(f.position).addScaledVector(f.right, side * dist);
+      tree.position.y -= 0.7;
+      group.add(tree);
+
+      // Thick roadside jungle bush / shrub right beside dirt trail
+      const bush = new THREE.Mesh(palette.sakuraGeo, bushMat);
+      bush.scale.set(0.8 + r2 * 0.6, 0.55 + r1 * 0.35, 0.9 + r1 * 0.6);
+      bush.position.copy(f.position).addScaledVector(f.right, side * (halfWidth + 2.2 + r2 * 2.4));
+      bush.position.y += 0.3;
+      group.add(bush);
+    }
+
+    // Rustic wooden forest trail fence posts & mossy boulders
+    for (let i = 0; i < frames.length; i += 3) {
+      const f = frames[i];
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(palette.boxGeo, woodMat);
+        post.scale.set(0.22, 1.25, 0.22);
+        post.position.copy(f.position).addScaledVector(f.right, side * (halfWidth + 0.85));
+        post.position.y += 0.45;
+        group.add(post);
+
+        if (hash(chunkIndex * 3.1 + i * 2.3 + side) > 0.62) {
+          const rock = new THREE.Mesh(palette.sakuraGeo, rockMat);
+          rock.scale.set(0.55, 0.35, 0.65);
+          rock.position.copy(f.position).addScaledVector(f.right, side * (halfWidth + 2.4 + hash(i + side) * 3));
+          rock.position.y += 0.15;
+          group.add(rock);
+        }
+      }
+    }
+
+    // Lush rolling green jungle hills framing the distance
+    for (const side of [-1, 1]) {
+      const r = hash(chunkIndex * 14.7 + side * 5.5);
+      const hill = new THREE.Mesh(palette.greenMtnGeo, palette.mountainVertexMat);
+      hill.scale.set(1.25 + r * 0.8, 0.72 + r * 0.55, 1.3 + r * 0.7);
+      hill.position.copy(mid.position).addScaledVector(mid.right, side * (halfWidth + 56 + r * 28));
+      hill.position.y += 8 * r - 12;
+      hill.rotation.y = r * Math.PI * 2;
+      group.add(hill);
+    }
   } else if (config.biome === 'desert') {
     const palmCount = Math.max(3, Math.round(7 * propDensity));
     for (let pi = 0; pi < palmCount; pi++) {
