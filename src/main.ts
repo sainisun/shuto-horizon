@@ -14,12 +14,31 @@ window.addEventListener('beforeinstallprompt', (e) => {
   (window as unknown as { __SHUTO_DEFERRED_PROMPT?: Event }).__SHUTO_DEFERRED_PROMPT = e;
 });
 
-// Register PWA Service Worker for offline fullscreen app installation
+// Register PWA Service Worker with instant update detection so Android APK / PWA auto-refreshes live updates
 if ('serviceWorker' in navigator) {
+  let reloading = false;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Ignore SW registration failure on unsupported origins
-    });
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        void reg.update();
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            void reg.update();
+          }
+        });
+      })
+      .catch(() => {
+        // Ignore SW registration failure on unsupported origins
+      });
   });
 }
 
