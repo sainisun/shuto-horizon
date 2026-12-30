@@ -1,10 +1,21 @@
-const CACHE_NAME = 'shuto-horizon-v15';
+const CACHE_NAME = 'shuto-horizon-v16';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 const IMMUTABLE_ASSET_RE = /\/(hdri|textures|draco|models)\//;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {})
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL.map((url) =>
+            fetch(url, { cache: 'no-cache' })
+              .then((res) => (res && res.status === 200 ? cache.put(url, res) : undefined))
+              .catch(() => undefined)
+          )
+        )
+      )
+      .catch(() => {})
   );
   self.skipWaiting();
 });
@@ -38,11 +49,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML/JS/CSS so auto-updates inside the Android APK arrive immediately
+  // Network-first with cache: 'no-cache' so GitHub Pages max-age=600 never stalls live updates in the APK!
+  const isSameOrigin = event.request.url.startsWith(self.location.origin);
+  if (!isSameOrigin) return;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((res) => {
-        if (res && res.status === 200 && event.request.url.startsWith(self.location.origin)) {
+        if (res && res.status === 200) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
         }
