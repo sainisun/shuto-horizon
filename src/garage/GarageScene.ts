@@ -110,11 +110,11 @@ export class GarageScene {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
-    this.controls.minDistance = 4.6;
-    this.controls.maxDistance = 11.2;
-    this.controls.minPolarAngle = 0.22;
+    this.controls.minDistance = 5.4;
+    this.controls.maxDistance = 12.8;
+    this.controls.minPolarAngle = 0.20;
     this.controls.maxPolarAngle = Math.PI * 0.48;
-    this.controls.target.set(0, 0.9, 0);
+    this.controls.target.set(0, 1.12, 0);
     this.controls.addEventListener('start', () => {
       this.autoRotate = false;
     });

@@ -42,7 +42,7 @@ button {
   -webkit-touch-callout: none;
 }
 
-#game-canvas { display: block; width: 100%; height: 100%; }
+#game-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 #speedlines-canvas { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
 
 #hud-root, #garage-root, #pause-root, #touch-root {

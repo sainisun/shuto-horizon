@@ -21,6 +21,9 @@ export class CameraRig {
   public mode: CameraMode = 'chase_near';
   public forceLookBack = false;
   public shakeIntensity = 0;
+  public orbitYaw = 0;
+  public orbitPitch = 0;
+  public orbitActive = false;
 
   private currentPos = new THREE.Vector3(0, 14, 10);
   private currentLook = new THREE.Vector3(0, 11, -10);
@@ -28,16 +31,29 @@ export class CameraRig {
   private desiredLook = new THREE.Vector3();
   private tmpOffset = new THREE.Vector3();
   private tmpLookOffset = new THREE.Vector3();
-  private baseFov = 54;
+  private baseFov = 48; // Narrower simulator FOV makes distant vehicles & plates look ~15% larger!
   private gSurge = 0; // smoothed longitudinal G pullback/dive
   private driftSwing = 0; // lateral swing revealing rear quarter on slides
   private camRoll = 0; // subtle horizon bank into corners
   private vibPhase = 0;
 
   public cycleMode(): CameraMode {
+    this.resetOrbit();
     const idx = CAMERA_MODES.indexOf(this.mode);
     this.mode = CAMERA_MODES[(idx + 1) % CAMERA_MODES.length];
     return this.mode;
+  }
+
+  public addOrbit(dYaw: number, dPitch: number): void {
+    this.orbitYaw += dYaw;
+    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dPitch, -0.24, 0.92);
+    this.orbitActive = true;
+  }
+
+  public resetOrbit(): void {
+    this.orbitYaw = 0;
+    this.orbitPitch = 0;
+    this.orbitActive = false;
   }
 
   public addShake(amount: number): void {
@@ -60,34 +76,50 @@ export class CameraRig {
     const p = physics.worldPos;
     const speedNorm = THREE.MathUtils.clamp(physics.getSpeedKmh() / 350, 0, 1);
     const activeMode: CameraMode = this.forceLookBack ? 'look_back' : this.mode;
+    const carH = physics.spec.dimensions.height * 1.25;
+
+    // 360° Free Orbit Camera around player car while driving!
+    if (this.orbitActive && !this.forceLookBack) {
+      const dist = activeMode === 'chase_far' ? 9.6 : 7.4;
+      const pitch = THREE.MathUtils.clamp(0.26 + this.orbitPitch, 0.06, 1.28);
+      const horiz = Math.cos(pitch) * dist;
+      const oy = Math.sin(pitch) * dist + carH * 0.56;
+      const ox = Math.sin(this.orbitYaw) * horiz;
+      const oz = Math.cos(this.orbitYaw) * horiz;
+      this.tmpOffset.set(ox, oy, oz);
+      this.tmpLookOffset.set(0, carH * 0.54, 0);
+      this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
+      this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
+      return;
+    }
 
     if (activeMode === 'look_back') {
-      this.tmpOffset.set(0, 1.95, -5.4);
-      this.tmpLookOffset.set(0, 1.0, 28);
+      this.tmpOffset.set(0, Math.max(2.95, carH + 0.72), -6.85);
+      this.tmpLookOffset.set(0, 1.05, 32);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'chase_near') {
-      // Elevated, wide expressway chase view so road ahead & overtaking lanes read clearly far ahead!
+      // Elevated expressway angle so road opens up far ahead & distant vehicles read much bigger!
       this.tmpOffset.set(
         this.driftSwing,
-        2.08 + speedNorm * 0.16 - Math.min(0.08, this.gSurge * 0.05),
-        5.85 + this.gSurge * 0.55 + (physics.nitroActive ? 0.5 : 0) + speedNorm * 0.4
+        Math.max(3.15, carH + 0.92) + speedNorm * 0.22 - Math.min(0.08, this.gSurge * 0.05),
+        6.95 + this.gSurge * 0.55 + (physics.nitroActive ? 0.5 : 0) + speedNorm * 0.35
       );
-      this.tmpLookOffset.set(-this.driftSwing * 0.6 + physics.visualSteerAngle * -4.2, 1.24, -46);
+      this.tmpLookOffset.set(-this.driftSwing * 0.6 + physics.visualSteerAngle * -4.2, 1.05, -52);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'chase_far') {
       this.tmpOffset.set(
         this.driftSwing * 1.15,
-        3.02 + speedNorm * 0.28,
-        8.4 + this.gSurge * 0.7 + (physics.nitroActive ? 0.7 : 0) + speedNorm * 0.5
+        Math.max(4.45, carH + 1.98) + speedNorm * 0.32,
+        9.4 + this.gSurge * 0.7 + (physics.nitroActive ? 0.65 : 0) + speedNorm * 0.45
       );
-      this.tmpLookOffset.set(-this.driftSwing * 0.5 + physics.visualSteerAngle * -4.8, 1.38, -56);
+      this.tmpLookOffset.set(-this.driftSwing * 0.5 + physics.visualSteerAngle * -4.8, 1.12, -62);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else if (activeMode === 'bumper') {
-      this.tmpOffset.set(0, 0.92, -1.55 + this.gSurge * 0.08);
-      this.tmpLookOffset.set(physics.visualSteerAngle * -5.2, 0.85, -48);
+      this.tmpOffset.set(0, Math.max(1.18, carH * 0.72), -1.95 + this.gSurge * 0.08);
+      this.tmpLookOffset.set(physics.visualSteerAngle * -5.2, Math.max(0.95, carH * 0.65), -52);
       this.desiredPos.copy(p).add(this.tmpOffset.applyQuaternion(q));
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
     } else {
@@ -96,8 +128,8 @@ export class CameraRig {
       this.tmpOffset.set(-physics.bodyRoll * 0.55, -Math.abs(physics.bodyPitch) * 0.16, this.gSurge * 0.045);
       this.desiredPos.add(this.tmpOffset.applyQuaternion(q));
       this.tmpLookOffset.set(
-        rig.cockpitAnchor.position.x + physics.visualSteerAngle * -5.8,
-        rig.cockpitAnchor.position.y - 0.12,
+        rig.cockpitAnchor.position.x * 1.25 + physics.visualSteerAngle * -5.8,
+        rig.cockpitAnchor.position.y * 1.25 - 0.14,
         -44
       );
       this.desiredLook.copy(p).add(this.tmpLookOffset.applyQuaternion(q));
@@ -115,13 +147,13 @@ export class CameraRig {
 
     this.computeTargets(physics, rig);
 
-    const isFixed = this.mode === 'bumper' || this.mode === 'cockpit';
+    const isFixed = !this.orbitActive && (this.mode === 'bumper' || this.mode === 'cockpit');
     if (isFixed) {
       this.currentPos.copy(this.desiredPos);
       this.currentLook.copy(this.desiredLook);
     } else {
-      const followRate = 1 - Math.exp(-11.5 * dt);
-      const lookRate = 1 - Math.exp(-15.0 * dt);
+      const followRate = 1 - Math.exp(-(this.orbitActive ? 18.0 : 11.5) * dt);
+      const lookRate = 1 - Math.exp(-(this.orbitActive ? 22.0 : 15.0) * dt);
       this.currentPos.lerp(this.desiredPos, followRate);
       this.currentLook.lerp(this.desiredLook, lookRate);
     }
@@ -130,8 +162,8 @@ export class CameraRig {
     const speedKmh = physics.getSpeedKmh();
     const targetFov =
       this.baseFov +
-      THREE.MathUtils.clamp(speedKmh / 360, 0, 1) * (isFixed ? 12 : 10.5) +
-      (physics.nitroActive ? 6.5 : 0);
+      THREE.MathUtils.clamp(speedKmh / 360, 0, 1) * (isFixed ? 10 : 8.5) +
+      (physics.nitroActive ? 5.5 : 0);
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6));
     camera.updateProjectionMatrix();
 
@@ -145,7 +177,7 @@ export class CameraRig {
 
     camera.position.set(this.currentPos.x + sx, this.currentPos.y + sy, this.currentPos.z);
     camera.lookAt(this.currentLook);
-    if (Math.abs(this.camRoll) > 0.0005 && !this.forceLookBack) {
+    if (!this.orbitActive && Math.abs(this.camRoll) > 0.0005 && !this.forceLookBack) {
       camera.rotateZ(this.camRoll);
     }
   }

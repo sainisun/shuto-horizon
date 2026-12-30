@@ -527,7 +527,15 @@ export class TrafficManager {
     };
   }
 
-  public update(dt: number, playerS: number, spline: SplineRoad, isNight: boolean, heatLevel = 0, playerLat = 0): void {
+  public update(
+    dt: number,
+    playerS: number,
+    spline: SplineRoad,
+    isNight: boolean,
+    heatLevel = 0,
+    playerLat = 0,
+    facingSign: 1 | -1 = 1
+  ): void {
     this.blinkPhase += dt * (heatLevel > 0 ? 6.4 : 4.2);
     const blinkOn = Math.sin(this.blinkPhase * Math.PI) > 0;
     this.headlightMat.emissiveIntensity = isNight ? 4.4 : 1.7;
@@ -561,15 +569,16 @@ export class TrafficManager {
     for (const v of this.pool) {
       if (!v.active && activeCount < this.activeTargetCount) {
         const lane = Math.floor(Math.random() * this.config.lanes);
-        this.placeVehicle(v, playerS, 260 + Math.random() * 260, lane, spline);
+        this.placeVehicle(v, playerS, facingSign * (260 + Math.random() * 260), lane, spline);
         activeCount++;
       }
       if (!v.active) continue;
 
       const isChaser = chaser !== null && v.id === chaser.id;
-      if (!isChaser && (v.s < playerS - 45 || v.s > playerS + 620)) {
+      const relAhead = (v.s - playerS) * facingSign;
+      if (!isChaser && (relAhead < -55 || relAhead > 620)) {
         const lane = Math.floor(Math.random() * this.config.lanes);
-        this.placeVehicle(v, playerS, 290 + Math.random() * 270, lane, spline);
+        this.placeVehicle(v, playerS, facingSign * (290 + Math.random() * 270), lane, spline);
       }
 
       if (isChaser) {

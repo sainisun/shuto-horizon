@@ -23,9 +23,11 @@ export class CollisionSystem {
     onTakedown?: (rivalName: string, pos: THREE.Vector3) => void
   ): void {
     const halfRoadW = _spline.halfRoadWidth;
-    const carHalfW = player.spec.dimensions.width * 0.5;
-    const carHalfL = player.spec.dimensions.length * 0.5;
+    const playerScale = 1.25;
+    const carHalfW = player.spec.dimensions.width * 0.5 * playerScale;
+    const carHalfL = player.spec.dimensions.length * 0.5 * playerScale;
     const wallLimit = halfRoadW - carHalfW - 0.14;
+    const dirSign = player.facingSign; // +1 forward along +s, -1 reversed along -s
 
     // 1) Forgiving Guardrail / Concrete Barrier sliding deflection (NEVER causes wreck/out!)
     if (Math.abs(player.lateral) > wallLimit) {
@@ -33,15 +35,15 @@ export class CollisionSystem {
       const penetration = Math.abs(player.lateral) - wallLimit;
       player.lateral = side * wallLimit;
 
-      const relLat = Math.abs(player.speedLateral) + Math.abs(player.headingOffset) * player.speedForward * 0.45;
+      const relLat = Math.abs(player.speedLateral) + Math.abs(player.driftYaw) * player.speedForward * 0.45;
       const impactIntensity = THREE.MathUtils.clamp(
         (relLat + penetration * 5) / 28,
         0.08,
         0.48
       );
-      // Gentle parallel slide back along highway without snapping sideways
-      player.headingOffset = THREE.MathUtils.clamp(player.headingOffset * 0.55 - side * 0.04, -0.75, 0.75);
-      player.speedLateral = -side * Math.min(2.6, Math.abs(player.speedLateral) * 0.3 + 0.8);
+      // Gentle parallel slide back along highway in current facing direction without snapping sideways
+      player.driftYaw = THREE.MathUtils.clamp(player.driftYaw * 0.55 - side * dirSign * 0.04, -0.75, 0.75);
+      player.speedLateral = -side * dirSign * Math.min(2.6, Math.abs(player.speedLateral) * 0.3 + 0.8);
       player.speedForward *= 1 - THREE.MathUtils.clamp(0.01 + impactIntensity * 0.03, 0, 0.05);
 
       this.tmpPos.copy(player.worldPos).addScaledVector(player.currentFrame.right, side * carHalfW);
@@ -49,7 +51,7 @@ export class CollisionSystem {
 
       onCollision({
         type: 'guardrail',
-        zone: side > 0 ? 'right' : 'left',
+        zone: side * dirSign > 0 ? 'right' : 'left',
         intensity: impactIntensity,
         relSpeedMs: relLat,
         isRearEnd: false,
@@ -77,13 +79,14 @@ export class CollisionSystem {
 
       if (lonOverlap && latDist < combinedHalfW && !clearedVertically) {
         const side = player.lateral >= v.lateral ? 1 : -1;
+        const movingWithTraffic = (dirSign === 1 && !v.isOncoming) || (dirSign === -1 && v.isOncoming);
 
-        if (v.isOncoming) {
+        if (!movingWithTraffic) {
           const relSpeedMs = player.speedForward + Math.abs(v.speedMs);
           const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 68, 0.35, 0.85);
           player.lateral = THREE.MathUtils.clamp(v.lateral + side * (combinedHalfW + 0.45), -wallLimit, wallLimit);
-          player.speedLateral = side * 5.2;
-          player.headingOffset = THREE.MathUtils.clamp(player.headingOffset + side * -0.18, -0.75, 0.75);
+          player.speedLateral = side * dirSign * 5.2;
+          player.driftYaw = THREE.MathUtils.clamp(player.driftYaw + side * dirSign * -0.18, -0.75, 0.75);
           player.speedForward = Math.max(10, player.speedForward * 0.58);
 
           onCollision({
@@ -92,19 +95,20 @@ export class CollisionSystem {
             intensity: impactIntensity,
             relSpeedMs,
             isRearEnd: false,
-            worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
-            normal: player.currentFrame.tangent.clone().negate(),
+            worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, dirSign * carHalfL),
+            normal: player.currentFrame.tangent.clone().multiplyScalar(-dirSign),
           });
         } else {
-          const prevLonDist = player.prevS - v.s;
+          const prevLonDist = (player.prevS - v.s) * dirSign;
           const wasBehind = prevLonDist < -combinedHalfL * 0.65;
+          const vAlongPlayer = Math.abs(v.speedMs);
 
-          if (wasBehind && player.speedForward > v.speedMs) {
-            const relSpeedMs = Math.max(4, player.speedForward - v.speedMs);
-            player.s = v.s - combinedHalfL - 0.16;
+          if (wasBehind && player.speedForward > vAlongPlayer) {
+            const relSpeedMs = Math.max(4, player.speedForward - vAlongPlayer);
+            player.s = v.s - dirSign * (combinedHalfL + 0.16);
             player.speedForward = Math.max(8, player.speedForward - relSpeedMs * 0.62 - 4);
-            player.speedLateral += side * 4.2;
-            player.headingOffset = THREE.MathUtils.clamp(player.headingOffset - side * 0.16, -0.96, 0.96);
+            player.speedLateral += side * dirSign * 4.2;
+            player.driftYaw = THREE.MathUtils.clamp(player.driftYaw - side * dirSign * 0.16, -0.96, 0.96);
 
             const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 46, 0.25, 1.0);
             onCollision({
@@ -113,20 +117,20 @@ export class CollisionSystem {
               intensity: impactIntensity,
               relSpeedMs,
               isRearEnd: true,
-              worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, carHalfL),
-              normal: player.currentFrame.tangent.clone().negate(),
+              worldPos: player.worldPos.clone().addScaledVector(player.currentFrame.tangent, dirSign * carHalfL),
+              normal: player.currentFrame.tangent.clone().multiplyScalar(-dirSign),
             });
           } else {
-            const relSpeedMs = Math.max(3, Math.abs(player.speedLateral) + Math.abs(player.speedForward - v.speedMs) * 0.35);
+            const relSpeedMs = Math.max(3, Math.abs(player.speedLateral) + Math.abs(player.speedForward - vAlongPlayer) * 0.35);
             player.lateral = THREE.MathUtils.clamp(v.lateral + side * (combinedHalfW + 0.14), -wallLimit, wallLimit);
-            player.speedLateral = side * Math.max(3.2, Math.abs(player.speedLateral) * 0.45);
-            player.headingOffset = THREE.MathUtils.clamp(player.headingOffset + side * -0.10, -0.75, 0.75);
+            player.speedLateral = side * dirSign * Math.max(3.2, Math.abs(player.speedLateral) * 0.45);
+            player.driftYaw = THREE.MathUtils.clamp(player.driftYaw + side * dirSign * -0.10, -0.75, 0.75);
             player.speedForward *= 0.92;
 
             const impactIntensity = THREE.MathUtils.clamp(relSpeedMs / 32, 0.14, 0.55);
             onCollision({
               type: 'traffic',
-              zone: side > 0 ? 'left' : 'right',
+              zone: side * dirSign > 0 ? 'left' : 'right',
               intensity: impactIntensity,
               relSpeedMs,
               isRearEnd: false,
@@ -169,8 +173,8 @@ export class CollisionSystem {
 
           player.lateral = THREE.MathUtils.clamp(rv.lateral + side * (combinedHalfW + 0.12), -wallLimit, wallLimit);
           rv.lateral = THREE.MathUtils.clamp(rv.lateral - side * (sideSlam ? 2.6 : 0.45), -wallLimit, wallLimit);
-          player.speedLateral = side * 3.5;
-          player.headingOffset = THREE.MathUtils.clamp(player.headingOffset - side * impactIntensity * 0.14, -0.96, 0.96);
+          player.speedLateral = side * dirSign * 3.5;
+          player.driftYaw = THREE.MathUtils.clamp(player.driftYaw - side * dirSign * impactIntensity * 0.14, -0.96, 0.96);
 
           const wasBehind = player.prevS < rv.s - combinedHalfL * 0.6;
           if (wasBehind && player.speedForward > rv.speedMs) {

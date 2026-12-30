@@ -114,7 +114,7 @@ export class GarageUI {
       <div class="garage-header">
         <div class="garage-brand">
           <h1>SHUTO<span>HORIZON</span></h1>
-          <p>v16 • RJ25 Mini-Van • Jungle • Kashmir • Tokyo • Jaipur • ${this.cars.length} Cars</p>
+          <p>v17 • Big Cars +25% • 360° Cam • U-Turn • RJ25 • Jungle • ${this.cars.length} Cars</p>
         </div>
         <div class="garage-header-right">
           <button class="install-app-btn subtle" id="garage-lang-btn" type="button">${lang === 'hi' ? 'हिंदी' : 'EN'}</button>

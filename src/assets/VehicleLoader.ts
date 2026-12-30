@@ -655,14 +655,15 @@ export class VehicleLoader {
       bodyGroup.add(hornBumper);
 
       const pCanvas = document.createElement('canvas');
-      pCanvas.width = 160; pCanvas.height = 40;
+      pCanvas.width = 512; pCanvas.height = 128;
       const pCtx = pCanvas.getContext('2d')!;
-      pCtx.fillStyle = '#f8fafc'; pCtx.fillRect(0, 0, 160, 40);
-      pCtx.fillStyle = '#111827'; pCtx.font = 'bold 22px monospace'; pCtx.textAlign = 'center'; pCtx.textBaseline = 'middle';
-      pCtx.fillText('JK 01 KR 12', 80, 22);
-      const pTex = new THREE.CanvasTexture(pCanvas); pTex.colorSpace = THREE.SRGBColorSpace;
-      const jkPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.13), new THREE.MeshBasicMaterial({ map: pTex }));
-      jkPlate.position.set(-0.56, 0.56, hl + 0.11);
+      pCtx.fillStyle = '#f8fafc'; pCtx.fillRect(0, 0, 512, 128);
+      pCtx.strokeStyle = '#111827'; pCtx.lineWidth = 8; pCtx.strokeRect(4, 4, 504, 120);
+      pCtx.fillStyle = '#090d16'; pCtx.font = '900 62px "JetBrains Mono", monospace'; pCtx.textAlign = 'center'; pCtx.textBaseline = 'middle';
+      pCtx.fillText('JK 01 KR 12', 256, 68);
+      const pTex = new THREE.CanvasTexture(pCanvas); pTex.colorSpace = THREE.SRGBColorSpace; pTex.anisotropy = 8;
+      const jkPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.16), new THREE.MeshBasicMaterial({ map: pTex }));
+      jkPlate.position.set(-0.56, 0.58, hl + 0.13);
       bodyGroup.add(jkPlate);
 
       // Left-rear off-road whip antenna flag
@@ -1314,34 +1315,42 @@ export class VehicleLoader {
       headlightMeshes.push(lens);
     }
 
-    // Commercial yellow license plate: "RJ25 TA 2720" (front AND rear!)
+    // Commercial bright yellow license plate: "RJ25-TA-2720" (high-res crisp front AND rear!)
     const makePlateTex = () => {
       const pc = document.createElement('canvas');
-      pc.width = 256; pc.height = 64;
+      pc.width = 512; pc.height = 128;
       const pctx = pc.getContext('2d')!;
-      pctx.fillStyle = '#e5bd38';
-      pctx.fillRect(0, 0, 256, 64);
-      pctx.strokeStyle = '#1f2937';
-      pctx.lineWidth = 6;
-      pctx.strokeRect(3, 3, 250, 58);
-      pctx.fillStyle = '#111827';
-      pctx.font = 'bold 34px monospace';
+      pctx.fillStyle = '#facc15';
+      pctx.fillRect(0, 0, 512, 128);
+      pctx.strokeStyle = '#111827';
+      pctx.lineWidth = 10;
+      pctx.strokeRect(5, 5, 502, 118);
+      pctx.fillStyle = '#090d16';
+      pctx.font = '900 60px "JetBrains Mono", monospace';
       pctx.textAlign = 'center';
       pctx.textBaseline = 'middle';
-      pctx.fillText('RJ25-TA-2720', 128, 34);
+      pctx.fillText('RJ25-TA-2720', 256, 68);
       const t = new THREE.CanvasTexture(pc);
       t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
       return t;
     };
     const plateTex = makePlateTex();
     const plateMat = new THREE.MeshBasicMaterial({ map: plateTex });
+    const plateFrameMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.7, metalness: 0.25 });
 
-    const frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.155), plateMat);
+    const frontFrame = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.24, 0.02), plateFrameMat);
+    frontFrame.position.set(0, 0.50, -hl - 0.112);
+    const frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 0.21), plateMat);
     frontPlate.rotation.y = Math.PI;
-    frontPlate.position.set(0, 0.49, -hl - 0.105);
-    const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.145), plateMat);
-    rearPlate.position.set(0, 0.56, hl + 0.012);
-    bodyGroup.add(frontPlate, rearPlate);
+    frontPlate.position.set(0, 0.50, -hl - 0.125);
+
+    // Mounted cleanly above & proud of the rear bumper (bumper ends at y=0.52, z=hl+0.07) so full number is unmistakable!
+    const rearFrame = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.27, 0.024), plateFrameMat);
+    rearFrame.position.set(0, 0.69, hl + 0.068);
+    const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.235), plateMat);
+    rearPlate.position.set(0, 0.69, hl + 0.083);
+    bodyGroup.add(frontFrame, frontPlate, rearFrame, rearPlate);
 
     // Tall front cab pillars + white front cab roof cap
     const cabBody = new THREE.Mesh(new THREE.BoxGeometry(W * 0.96, 0.86, 1.06), bodyMat);

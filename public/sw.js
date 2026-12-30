@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shuto-horizon-v16';
+const CACHE_NAME = 'shuto-horizon-v17';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 const IMMUTABLE_ASSET_RE = /\/(hdri|textures|draco|models)\//;
 

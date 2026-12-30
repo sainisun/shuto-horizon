@@ -59,6 +59,7 @@ import { TrafficManager } from '../world/TrafficManager';
 const CARS = carsJson as unknown as CarSpec[];
 const FIXED_DT = 1 / 120;
 const START_S = 24;
+const PLAYER_CAR_SCALE = 1.25; // +25% bigger player cars so RJ25 & other plates read sharply while driving!
 
 const TRAFFIC_BASE_COUNTS: Record<TrafficDensity, number> = {
   empty: 0,
@@ -137,6 +138,11 @@ export class GameEngine {
   private hitStopTimer = 0;
   private headlightsOn = true;
   private hudLookBack = false;
+  private canvasEl!: HTMLCanvasElement;
+  private orbitPointerId: number | null = null;
+  private orbitLastX = 0;
+  private orbitLastY = 0;
+  private lastCanvasTapMs = 0;
 
   private currentCarSpec: CarSpec;
   private currentHighwayId: HighwayId;
@@ -209,6 +215,7 @@ export class GameEngine {
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+    this.canvasEl = canvas;
     const speedCanvas = document.getElementById('speedlines-canvas') as HTMLCanvasElement;
     this.loadingOverlay = document.getElementById('loading-overlay')!;
     this.loadingFill = document.getElementById('loading-bar-fill')!;
@@ -300,7 +307,10 @@ export class GameEngine {
     this.audio.setProfile(this.currentCarSpec.audioProfile);
 
     this.hud = new HUD(document.getElementById('hud-root')!, {
-      onCycleCamera: () => this.cameraRig.cycleMode(),
+      onCycleCamera: () => {
+        this.cameraRig.cycleMode();
+        this.hud.setOrbitActive(false);
+      },
       onLookBackDown: () => { this.hudLookBack = true; },
       onLookBackUp: () => { this.hudLookBack = false; },
       onHorn: () => this.honkHorn(),
@@ -312,6 +322,11 @@ export class GameEngine {
       onToggleTransmission: () => this.toggleTransmission(),
       onGarage: () => this.enterGarage('cars'),
       onPause: () => this.togglePause(),
+      onUTurn: () => this.triggerUTurn(),
+      onResetOrbit: () => {
+        this.cameraRig.resetOrbit();
+        this.hud.setOrbitActive(false);
+      },
     });
 
     this.garageUI = new GarageUI(document.getElementById('garage-root')!, CARS, save, {
@@ -553,6 +568,21 @@ export class GameEngine {
     if (moved > 0) this.buzz(30);
   }
 
+  private triggerUTurn(): void {
+    if (this.mode !== 'driving') return;
+    this.audio.unlock();
+    this.buzz(35);
+    this.cameraRig.resetOrbit();
+    this.hud.setOrbitActive(false);
+    if (this.isCityMode()) {
+      this.cityPhysics.flipDirection();
+      this.showAlert('⇄ U-TURN', 'cyan', 0.9);
+      return;
+    }
+    this.physics.flipDirection();
+    this.showAlert(this.physics.facingSign === -1 ? '⇄ REVERSE DIR' : '⇄ FORWARD DIR', 'cyan', 1.1);
+  }
+
   private toggleMusic(): void {
     const next = !this.saveManager.get().musicEnabled;
     this.saveManager.update({ musicEnabled: next });
@@ -612,6 +642,7 @@ export class GameEngine {
 
     const savedPaint = this.saveManager.getCarPaint(this.currentCarSpec.id);
     this.vehicleRig = await this.vehicleLoader.loadVehicle(this.currentCarSpec, savedPaint);
+    this.vehicleRig.root.scale.setScalar(PLAYER_CAR_SCALE);
     this.physics.setSpec(this.currentCarSpec);
     this.physics.setUpgrades(this.saveManager.getCarUpgrades(this.currentCarSpec.id));
     if (this.cityPhysics) {
@@ -809,6 +840,8 @@ export class GameEngine {
     this.hud.setVisible(false);
     this.touchControls.setDrivingVisible(false);
     this.cameraRig.forceLookBack = false;
+    this.cameraRig.resetOrbit();
+    this.hud.setOrbitActive(false);
 
     const save = this.saveManager.get();
     if (!save.unlockedCars.includes(this.currentCarSpec.id) && this.currentCarSpec.priceCredits > 0) {
@@ -915,6 +948,8 @@ export class GameEngine {
     this.garageUI.setVisible(false);
     this.pauseMenu.hide();
     this.hud.setVisible(true);
+    this.hud.setOrbitActive(false);
+    this.cameraRig.resetOrbit();
     this.touchControls.setDrivingVisible(true);
 
     this.elapsedDriveSec = 0;
@@ -1570,7 +1605,7 @@ export class GameEngine {
     this.rearCrashCooldown = Math.max(0, this.rearCrashCooldown - rawDt);
     this.whiteFlash = Math.max(0, this.whiteFlash - rawDt * 3.2);
 
-    this.streamer.update(this.physics.s, this.physics.worldPos, qCfg.viewChunksAhead, qCfg.viewChunksBehind);
+    this.streamer.update(this.physics.s, this.physics.worldPos, qCfg.viewChunksAhead, qCfg.viewChunksBehind, this.physics.facingSign);
     if (this.heatLevel > 0) {
       this.heatCooldownSec -= rawDt;
       if (this.heatCooldownSec <= 0) {
@@ -1578,7 +1613,7 @@ export class GameEngine {
         this.heatCooldownSec = 10;
       }
     }
-    this.traffic.update(rawDt, this.physics.s, this.streamer.spline, wCfg.isNight, this.heatLevel, this.physics.lateral);
+    this.traffic.update(rawDt, this.physics.s, this.streamer.spline, wCfg.isNight, this.heatLevel, this.physics.lateral, this.physics.facingSign);
 
     // Record & replay holographic PB ghost during race/time-attack/knockout runs
     if (this.playMode !== 'freeroam' && this.mode === 'driving') {
@@ -1730,7 +1765,7 @@ export class GameEngine {
     this.hud.update(snap);
 
     if (this.vehicleRig && this.vehicleRig.damage.total > 0.42 && Math.random() < 0.38) {
-      this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.38).applyQuaternion(this.physics.worldQuat).add(this.physics.worldPos);
+      this.tmpVecA.set(0, 0.72 * PLAYER_CAR_SCALE, -this.currentCarSpec.dimensions.length * 0.38 * PLAYER_CAR_SCALE).applyQuaternion(this.physics.worldQuat).add(this.physics.worldPos);
       this.particles.emitSmoke(this.tmpVecA, this.vehicleRig.damage.total > 0.72 ? 1.15 : 0.75);
     }
 
@@ -1752,7 +1787,7 @@ export class GameEngine {
     rig.wheelSpinners.rr.rotation.x = -p.wheelSpinAngle;
     rig.steeringWheel.rotation.z = p.visualSteerAngle * 4.2;
 
-    const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack;
+    const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack && !this.cameraRig.orbitActive;
     for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
     for (const m of rig.cockpitOnlyMeshes) m.visible = hideCabin;
     for (const m of rig.brakeDiscMaterials) m.emissiveIntensity = p.brakeTemp * 1.65;
@@ -1786,8 +1821,8 @@ export class GameEngine {
       }
     }
 
-    const rearHalfTrack = p.spec.trackWidth * 0.5 + 0.08;
-    const rearZ = p.spec.wheelbase * 0.5;
+    const rearHalfTrack = p.spec.trackWidth * 0.5 * PLAYER_CAR_SCALE + 0.08;
+    const rearZ = p.spec.wheelbase * 0.5 * PLAYER_CAR_SCALE;
     this.tmpVecA.set(-rearHalfTrack, 0.06, rearZ).applyQuaternion(p.worldQuat).add(p.worldPos);
     this.tmpVecB.set(rearHalfTrack, 0.06, rearZ).applyQuaternion(p.worldQuat).add(p.worldPos);
     this.tmpVecC.set(1, 0, 0).applyQuaternion(p.worldQuat);
@@ -1918,7 +1953,7 @@ export class GameEngine {
       rig.wheelSpinners.rr.rotation.x = -p.wheelSpin;
       rig.steeringWheel.rotation.z = p.steerAngle * 3.8;
 
-      const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack;
+      const hideCabin = this.cameraRig.mode === 'cockpit' && !this.cameraRig.forceLookBack && !this.cameraRig.orbitActive;
       for (const m of rig.exteriorCabinMeshes) m.visible = !hideCabin;
       for (const m of rig.cockpitOnlyMeshes) m.visible = hideCabin;
       this.vehicleLoader.setLightsState(rig, this.headlightsOn, this.input.brake > 0.1 || this.input.handbrake || p.gear === -1, wCfg.isNight);
@@ -1932,8 +1967,8 @@ export class GameEngine {
         }
       }
 
-      const rearHalfTrack = p.spec.trackWidth * 0.5 + 0.08;
-      const rearZ = p.spec.wheelbase * 0.5;
+      const rearHalfTrack = p.spec.trackWidth * 0.5 * PLAYER_CAR_SCALE + 0.08;
+      const rearZ = p.spec.wheelbase * 0.5 * PLAYER_CAR_SCALE;
       this.tmpVecA.set(-rearHalfTrack, 0.06, rearZ).applyQuaternion(p.worldQuat).add(p.worldPos);
       this.tmpVecB.set(rearHalfTrack, 0.06, rearZ).applyQuaternion(p.worldQuat).add(p.worldPos);
       this.tmpVecC.set(1, 0, 0).applyQuaternion(p.worldQuat);
@@ -1948,7 +1983,7 @@ export class GameEngine {
         this.particles.emitSpray(this.tmpVecB, wCfg.isSnow ? 1.3 : 0.9);
       }
       if (rig.damage.total > 0.42 && Math.random() < 0.35) {
-        this.tmpVecA.set(0, 0.72, -this.currentCarSpec.dimensions.length * 0.38).applyQuaternion(p.worldQuat).add(p.worldPos);
+        this.tmpVecA.set(0, 0.72 * PLAYER_CAR_SCALE, -this.currentCarSpec.dimensions.length * 0.38 * PLAYER_CAR_SCALE).applyQuaternion(p.worldQuat).add(p.worldPos);
         this.particles.emitSmoke(this.tmpVecA, rig.damage.total > 0.72 ? 1.15 : 0.75);
       }
 
@@ -1959,35 +1994,49 @@ export class GameEngine {
       }
     }
 
-    // 360° City Camera Follow
+    // 360° City Camera Follow (raised angle + telephoto FOV 49 + drag orbit!)
     const mode = this.cameraRig.mode;
     const lookBack = this.cameraRig.forceLookBack;
     const dirSign = lookBack ? -1 : 1;
     const fx = -Math.sin(p.yaw) * dirSign;
     const fz = -Math.cos(p.yaw) * dirSign;
     const speedFrac = THREE.MathUtils.clamp(p.getSpeedKmh() / 220, 0, 1);
+    const carH = p.spec.dimensions.height * PLAYER_CAR_SCALE;
 
-    if (mode === 'bumper' && !lookBack) {
-      this.tmpVecA.set(p.x + fx * 1.4, p.y + 1.05, p.z + fz * 1.4);
-      this.tmpVecB.set(p.x + fx * 22, p.y + 0.95, p.z + fz * 22);
+    if (this.cameraRig.orbitActive && !lookBack) {
+      const dist = mode === 'chase_far' ? 10.2 : 7.8;
+      const pitch = THREE.MathUtils.clamp(0.28 + this.cameraRig.orbitPitch, 0.06, 1.28);
+      const totalYaw = p.yaw + this.cameraRig.orbitYaw;
+      const horiz = Math.cos(pitch) * dist;
+      this.tmpVecA.set(
+        p.x + Math.sin(totalYaw) * horiz,
+        p.y + Math.sin(pitch) * dist + carH * 0.56,
+        p.z + Math.cos(totalYaw) * horiz
+      );
+      this.tmpVecB.set(p.x, p.y + carH * 0.54, p.z);
+      this.cityCamPos.lerp(this.tmpVecA, Math.min(1, rawDt * 18));
+      this.cityCamLook.lerp(this.tmpVecB, Math.min(1, rawDt * 22));
+    } else if (mode === 'bumper' && !lookBack) {
+      this.tmpVecA.set(p.x + fx * 1.9, p.y + Math.max(1.22, carH * 0.72), p.z + fz * 1.9);
+      this.tmpVecB.set(p.x + fx * 26, p.y + Math.max(1.0, carH * 0.65), p.z + fz * 26);
       this.cityCamPos.copy(this.tmpVecA);
       this.cityCamLook.copy(this.tmpVecB);
-    } else if (mode === 'cockpit' && !lookBack) {
-      this.tmpVecA.set(p.x - Math.sin(p.yaw) * 0.12 - Math.cos(p.yaw) * 0.25, p.y + 1.18, p.z - Math.cos(p.yaw) * 0.12 + Math.sin(p.yaw) * 0.25);
-      this.tmpVecB.set(p.x + fx * 26, p.y + 1.08, p.z + fz * 26);
+    } else if (mode === 'cockpit' && !lookBack && rig) {
+      rig.cockpitAnchor.getWorldPosition(this.tmpVecA);
+      this.tmpVecB.set(p.x + fx * 28, this.tmpVecA.y - 0.10, p.z + fz * 28);
       this.cityCamPos.copy(this.tmpVecA);
       this.cityCamLook.copy(this.tmpVecB);
     } else {
-      const dist = mode === 'chase_far' ? 10.6 : 7.8;
-      const height = mode === 'chase_far' ? 4.4 : 3.0;
-      this.tmpVecA.set(p.x - fx * (dist + speedFrac * 1.2), p.y + height + (p.airborne ? 0.5 : 0), p.z - fz * (dist + speedFrac * 1.2));
-      this.tmpVecB.set(p.x + fx * 12, p.y + 1.25, p.z + fz * 12);
+      const dist = mode === 'chase_far' ? 10.8 : 7.8;
+      const height = mode === 'chase_far' ? Math.max(5.0, carH + 2.2) : Math.max(3.65, carH + 1.15);
+      this.tmpVecA.set(p.x - fx * (dist + speedFrac * 1.0), p.y + height + (p.airborne ? 0.5 : 0), p.z - fz * (dist + speedFrac * 1.0));
+      this.tmpVecB.set(p.x + fx * 16, p.y + 1.05, p.z + fz * 16);
       this.cityCamPos.lerp(this.tmpVecA, Math.min(1, rawDt * (lookBack ? 24 : 9.5)));
       this.cityCamLook.lerp(this.tmpVecB, Math.min(1, rawDt * (lookBack ? 28 : 12)));
     }
     this.camera.position.copy(this.cityCamPos);
     this.camera.lookAt(this.cityCamLook);
-    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 60 + speedFrac * 14 + (p.nitroActive ? 7 : 0), Math.min(1, rawDt * 8));
+    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 49 + speedFrac * 10 + (p.nitroActive ? 5.5 : 0), Math.min(1, rawDt * 8));
     this.camera.updateProjectionMatrix();
 
     // Lighting & Sky follow player
@@ -2092,11 +2141,58 @@ export class GameEngine {
       this.weatherEffects.resizeSpeedCanvas();
     });
 
+    // 360° Free Orbit Camera drag on canvas while driving (never interferes with Garage OrbitControls or HUD touch buttons!)
+    this.canvasEl.addEventListener('pointerdown', (e) => {
+      if (this.mode !== 'driving' && this.mode !== 'countdown') return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const now = performance.now();
+      if (now - this.lastCanvasTapMs < 280) {
+        this.cameraRig.resetOrbit();
+        this.hud.setOrbitActive(false);
+        this.lastCanvasTapMs = 0;
+        return;
+      }
+      this.lastCanvasTapMs = now;
+      this.orbitPointerId = e.pointerId;
+      this.orbitLastX = e.clientX;
+      this.orbitLastY = e.clientY;
+      try { this.canvasEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    });
+    this.canvasEl.addEventListener('pointermove', (e) => {
+      if (this.orbitPointerId !== e.pointerId) return;
+      if (this.mode !== 'driving' && this.mode !== 'countdown') {
+        this.orbitPointerId = null;
+        return;
+      }
+      const dx = e.clientX - this.orbitLastX;
+      const dy = e.clientY - this.orbitLastY;
+      if (Math.abs(dx) + Math.abs(dy) > 1.5) {
+        this.lastCanvasTapMs = 0; // drag cancels double-tap reset
+        this.orbitLastX = e.clientX;
+        this.orbitLastY = e.clientY;
+        this.cameraRig.addOrbit(-dx * 0.0068, dy * 0.0046);
+        this.hud.setOrbitActive(true);
+      }
+    });
+    const endOrbit = (e: PointerEvent) => {
+      if (this.orbitPointerId === e.pointerId) this.orbitPointerId = null;
+    };
+    this.canvasEl.addEventListener('pointerup', endOrbit);
+    this.canvasEl.addEventListener('pointercancel', endOrbit);
+
     window.addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       this.keys.add(e.code);
       if (e.repeat) return;
-      if (e.code === 'KeyC' && (this.mode === 'driving' || this.mode === 'countdown')) this.cameraRig.cycleMode();
+      if (e.code === 'KeyC' && (this.mode === 'driving' || this.mode === 'countdown')) {
+        this.cameraRig.cycleMode();
+        this.hud.setOrbitActive(false);
+      }
+      else if (e.code === 'KeyU' && this.mode === 'driving') this.triggerUTurn();
+      else if (e.code === 'KeyO' && (this.mode === 'driving' || this.mode === 'countdown')) {
+        this.cameraRig.resetOrbit();
+        this.hud.setOrbitActive(false);
+      }
       else if (e.code === 'KeyH' && this.mode === 'driving') this.honkHorn();
       else if (e.code === 'KeyL' && this.mode === 'driving') this.headlightsOn = !this.headlightsOn;
       else if (e.code === 'KeyM' && this.mode === 'driving') this.toggleMusic();

@@ -18,6 +18,8 @@ export interface HUDCallbacks {
   onToggleTransmission: () => void;
   onGarage: () => void;
   onPause: () => void;
+  onUTurn: () => void;
+  onResetOrbit: () => void;
 }
 
 function formatElapsed(sec: number): string {
@@ -78,6 +80,7 @@ export class HUD {
   private transBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
   private pauseBtn!: HTMLButtonElement;
+  private resetOrbitBtn!: HTMLButtonElement;
 
   constructor(container: HTMLElement, cb: HUDCallbacks) {
     this.root = container;
@@ -135,6 +138,8 @@ export class HUD {
 
           <div class="hud-quick-bar">
             <button class="hud-icon-btn" id="hud-btn-cam" type="button" title="Camera (C)">CAM</button>
+            <button class="hud-icon-btn" id="hud-btn-orbit-reset" type="button" title="Reset 360° View (O)" style="display:none">↺ 360°</button>
+            <button class="hud-icon-btn" id="hud-btn-uturn" type="button" title="U-Turn / Change Direction (U)">⇄ TURN</button>
             <button class="hud-icon-btn desktop-only" id="hud-btn-rear" type="button" title="Hold Rear View (B)">REAR</button>
             <button class="hud-icon-btn desktop-only" id="hud-btn-horn" type="button" title="Horn (H)">HORN</button>
             <button class="hud-icon-btn desktop-only" id="hud-btn-music" type="button" title="Radio Music">♪</button>
@@ -165,10 +170,10 @@ export class HUD {
         <div class="hud-bottom-row">
           <div class="hud-hints">
             <span><kbd>WASD</kbd> Drive</span>
+            <span><kbd>U</kbd> U-Turn</span>
+            <span><kbd>Drag</kbd> 360°</span>
             <span><kbd>SPACE</kbd> Drift</span>
             <span><kbd>SHIFT</kbd> Nitro</span>
-            <span><kbd>H</kbd> Horn</span>
-            <span><kbd>B</kbd> Rear</span>
             <span><kbd>C</kbd> Cam</span>
             <span><kbd>P</kbd> Pause</span>
           </div>
@@ -250,12 +255,15 @@ export class HUD {
     this.transBtn = this.root.querySelector('#hud-btn-trans')!;
     this.muteBtn = this.root.querySelector('#hud-btn-mute')!;
     this.pauseBtn = this.root.querySelector('#hud-btn-pause')!;
+    this.resetOrbitBtn = this.root.querySelector('#hud-btn-orbit-reset')!;
 
     const rearBtn = this.root.querySelector('#hud-btn-rear')!;
     rearBtn.addEventListener('pointerdown', cb.onLookBackDown);
     rearBtn.addEventListener('pointerup', cb.onLookBackUp);
     rearBtn.addEventListener('pointerleave', cb.onLookBackUp);
     this.root.querySelector('#hud-btn-horn')!.addEventListener('click', cb.onHorn);
+    this.root.querySelector('#hud-btn-uturn')!.addEventListener('click', cb.onUTurn);
+    this.resetOrbitBtn.addEventListener('click', cb.onResetOrbit);
     this.camBtn.addEventListener('click', cb.onCycleCamera);
     this.musicBtn.addEventListener('click', cb.onToggleMusic);
     this.langBtn.addEventListener('click', cb.onToggleLang);
@@ -265,6 +273,11 @@ export class HUD {
     this.muteBtn.addEventListener('click', cb.onToggleMute);
     this.root.querySelector('#hud-btn-garage')!.addEventListener('click', cb.onGarage);
     this.pauseBtn.addEventListener('click', cb.onPause);
+  }
+
+  public setOrbitActive(active: boolean): void {
+    this.resetOrbitBtn.style.display = active ? 'inline-flex' : 'none';
+    this.resetOrbitBtn.classList.toggle('active', active);
   }
 
   public setVisible(visible: boolean): void {

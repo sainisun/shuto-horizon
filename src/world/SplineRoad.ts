@@ -257,10 +257,9 @@ export class SplineRoad {
         startYaw = last.yaw;
       }
     } else {
-      const next = this.ensureChunk(chunkIndex + 1);
-      const first = next[0];
+      // Negative chunks are straight extensions back along +Z from origin (no recursion, infinite reverse road!)
       startYaw = 0;
-      startPos = new THREE.Vector3(first.position.x, this.evalHeight(chunkIndex * CHUNK_LENGTH), first.position.z + CHUNK_LENGTH);
+      startPos = new THREE.Vector3(0, this.evalHeight(chunkIndex * CHUNK_LENGTH), -chunkIndex * CHUNK_LENGTH);
     }
 
     const frames: RoadFrame[] = [];
@@ -324,9 +323,9 @@ export class SplineRoad {
     return frames;
   }
 
-  public pruneBefore(minChunk: number): void {
+  public pruneBefore(minChunk: number, maxChunk?: number): void {
     for (const key of this.chunkFrames.keys()) {
-      if (key < minChunk - 1) {
+      if (key < minChunk - 1 || (maxChunk !== undefined && key > maxChunk + 1)) {
         this.chunkFrames.delete(key);
         this.lastChunkEnd.delete(key);
         this.rampCache.delete(key);

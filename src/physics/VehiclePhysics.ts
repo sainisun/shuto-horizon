@@ -23,7 +23,11 @@ export class VehiclePhysics {
   public prevS = 20;
   public lateral = 0; // meters from road centerline (+ right)
   public prevLateral = 0;
-  public headingOffset = 0; // radians relative to road tangent
+  public headingOffset = 0; // total radians relative to road tangent (baseHeading + driftYaw)
+  public facingSign: 1 | -1 = 1; // +1 forward (+s), -1 turned around (-s)
+  public baseHeading = 0; // smoothly spins between 0 and Math.PI
+  public targetBaseHeading = 0;
+  public driftYaw = 0; // steering slip yaw relative to baseHeading
 
   // Vertical airborne / speed breaker / ramp physics
   public heightAboveRoad = 0; // meters above road surface
@@ -129,11 +133,24 @@ export class VehiclePhysics {
     this.armorDamageMult = Math.max(0.48, 1.0 - (u.armor - 1) * 0.13);
   }
 
+  public flipDirection(): void {
+    if (this.wrecked) return;
+    this.facingSign = this.facingSign === 1 ? -1 : 1;
+    this.targetBaseHeading = this.facingSign === 1 ? 0 : Math.PI;
+    this.speedLateral *= -0.3;
+    this.speedForward = Math.max(0, this.speedForward * 0.58);
+    this.bodyRollVel += this.facingSign * 0.9;
+  }
+
   public reset(s: number, lateral = 0, launchSpeedMs = 0): void {
     this.s = s;
     this.prevS = s;
     this.lateral = lateral;
     this.prevLateral = lateral;
+    this.facingSign = 1;
+    this.baseHeading = 0;
+    this.targetBaseHeading = 0;
+    this.driftYaw = 0;
     this.headingOffset = 0;
     this.speedForward = Math.max(0, launchSpeedMs);
     this.speedLateral = 0;
@@ -312,9 +329,9 @@ export class VehiclePhysics {
     const rollingRes = this.airborne ? 0 : 0.008 * (spec.massKg * 9.81 + downforce) * (absSpeedMs > 0.1 ? 1 : 0);
 
     if (this.gear === -1 && !this.airborne) {
-      // Smooth reverse up to -48 km/h!
-      const revAccel = effThrottle > 0.1 ? 22 : effBrake > 0.1 ? -14 : 6;
-      this.speedForward = THREE.MathUtils.clamp(this.speedForward + revAccel * dt, -13.5, 0);
+      // Smooth fast reverse up to -90 km/h!
+      const revAccel = effThrottle > 0.1 ? 26 : effBrake > 0.1 ? -18 : 6;
+      this.speedForward = THREE.MathUtils.clamp(this.speedForward + revAccel * dt, -25.0, 0);
       this.longAccel = -4;
     } else {
       let brakeForce = effBrake * spec.brakeForceN * 1.25 * tractionScale;
@@ -336,15 +353,22 @@ export class VehiclePhysics {
     const brakingIntensity = effBrake * THREE.MathUtils.clamp(speedKmh / 120, 0, 1);
     this.brakeTemp = THREE.MathUtils.clamp(this.brakeTemp + (brakingIntensity * 2.0 - 0.35) * dt, 0, 1);
 
-    // 4) Steering Physics (weight transfer + slip-angle grip curve + wider drift angle!)
+    // 4) Steering Physics (weight transfer + slip-angle grip curve + full 180° bidirectional heading!)
     const steerInput = THREE.MathUtils.clamp(effSteer * this.steerSensitivity, -1, 1);
     const targetVisualSteer = -steerInput * THREE.MathUtils.degToRad(28);
     this.visualSteerAngle = THREE.MathUtils.lerp(this.visualSteerAngle, targetVisualSteer, Math.min(1, dt * 14));
 
+    // Smoothly turn baseHeading between 0 (forward +s) and Math.PI (backward -s) when U-turn triggered!
+    if (Math.abs(this.targetBaseHeading - this.baseHeading) < 0.004) {
+      this.baseHeading = this.targetBaseHeading;
+    } else {
+      this.baseHeading = THREE.MathUtils.lerp(this.baseHeading, this.targetBaseHeading, Math.min(1, dt * 6.8));
+    }
+
     const speedFactor = THREE.MathUtils.clamp(Math.abs(this.speedForward) * 3.6 / 35, 0.22, 1.0);
     if (this.airborne) {
       this.speedLateral = THREE.MathUtils.lerp(this.speedLateral, steerInput * 1.8, Math.min(1, dt * 0.6));
-      this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, -steerInput * 0.08, Math.min(1, dt * 0.8));
+      this.driftYaw = THREE.MathUtils.lerp(this.driftYaw, -steerInput * 0.08, Math.min(1, dt * 0.8));
     } else {
       // Longitudinal weight transfer: braking shifts grip forward (sharper turn-in, looser tail)
       const weightShift = THREE.MathUtils.clamp(-longAccel / 18, -0.22, 0.28);
@@ -367,29 +391,32 @@ export class VehiclePhysics {
       const tailLoose = (effHandbrake ? 0.58 : (weightShift > 0.08 ? 0.30 : 0.20) + (this.drifting ? 0.22 : 0)) * simTailMult;
       const targetHeading = THREE.MathUtils.clamp(-steerInput * tailLoose * speedFactor, -0.96, 0.96);
       const headingRate = effHandbrake ? 5.8 : 7.6 * gripResponse;
-      this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, targetHeading, Math.min(1, dt * headingRate));
-      this.angularVel = (targetHeading - this.headingOffset) * 8;
+      this.driftYaw = THREE.MathUtils.lerp(this.driftYaw, targetHeading, Math.min(1, dt * headingRate));
+      this.angularVel = (targetHeading - this.driftYaw) * 8;
     }
+    this.headingOffset = this.baseHeading + this.driftYaw;
 
     this.slipAngle = Math.atan2(this.speedLateral, Math.max(6, Math.abs(this.speedForward)));
     this.drifting = !this.airborne && speedKmh > 52 && (effHandbrake || Math.abs(this.slipAngle) > 0.21 || (gripMultiplier < 0.88 && Math.abs(steerInput) > 0.55 && speedKmh > 130) || (Math.abs(steerInput) > 0.85 && speedKmh > 175));
 
-    // 5) Advance spline arc-length `s` and road-relative `lateral`
-    const ds = this.speedForward * dt;
-    const dLat = this.speedLateral * dt;
-    this.s = Math.max(0, this.s + ds);
+    // 5) Advance spline arc-length `s` and road-relative `lateral` in EITHER direction!
+    const dirCos = Math.cos(this.baseHeading);
+    const ds = this.speedForward * dirCos * dt;
+    const dLat = this.speedLateral * dirCos * dt;
+    this.s += ds;
     this.lateral += dLat;
-    if (ds > 0) this.distanceM += ds;
+    this.distanceM += Math.abs(ds);
 
     // 6) TRUE SPEED BREAKER & RAMP LAUNCH / GRAVITY FLIGHT PHYSICS!
     const rampSample = spline.sampleRampAt(this.s, this.lateral);
     const groundY = rampSample.height;
+    const dirSlope = rampSample.slope * this.facingSign;
 
     if (!this.airborne) {
       // Check if driving over a speed breaker crest or off the lip of a jump ramp!
       const wasOnRamp = this.prevRampHeight > 0.04;
       const droppedOffRampLip = wasOnRamp && rampSample.height < this.prevRampHeight - 0.15;
-      const hitSpeedBreakerFast = rampSample.ramp?.kind === 'speed_breaker' && this.speedForward > 28 && rampSample.slope > 0.04 && this.rampLaunchCooldown <= 0;
+      const hitSpeedBreakerFast = rampSample.ramp?.kind === 'speed_breaker' && this.speedForward > 28 && dirSlope > 0.04 && this.rampLaunchCooldown <= 0;
 
       if (droppedOffRampLip && this.prevRampSlope > 0.05 && this.speedForward > 16) {
         // LAUNCH OFF RAMP LIP!
@@ -400,7 +427,7 @@ export class VehiclePhysics {
         this.jumpStartS = this.s;
         this.airPitch = THREE.MathUtils.clamp(this.prevRampSlope * 1.65, 0.12, 0.34);
         this.rampLaunchCooldown = 0.7;
-      } else if (hitSpeedBreakerFast && this.prevRampSlope > 0.08 && rampSample.slope < this.prevRampSlope) {
+      } else if (hitSpeedBreakerFast && this.prevRampSlope > 0.08 && dirSlope < this.prevRampSlope) {
         // Speed breaker launches the car straight into the air when crossed fast!
         const launchVy = THREE.MathUtils.clamp((this.speedForward - 18) * 0.24, 5.2, 16.5);
         this.airborne = true;
@@ -413,7 +440,7 @@ export class VehiclePhysics {
       } else {
         // Smoothly follow ramp deck height & tilt nose upward while climbing ramp
         this.heightAboveRoad = groundY;
-        const slopePitch = THREE.MathUtils.clamp(Math.atan(rampSample.slope) * 0.85, -0.18, 0.24);
+        const slopePitch = THREE.MathUtils.clamp(Math.atan(dirSlope) * 0.85, -0.18, 0.24);
         this.airPitch = THREE.MathUtils.lerp(this.airPitch, slopePitch, Math.min(1, dt * 18));
       }
     } else {
@@ -433,7 +460,7 @@ export class VehiclePhysics {
         this.verticalVel = 0;
         this.airborne = false;
 
-        const jumpDist = Math.max(0, this.s - this.jumpStartS);
+        const jumpDist = Math.abs(this.s - this.jumpStartS);
         this.lastJumpDistanceM = jumpDist;
         if (jumpDist > this.bestJumpDistanceM) this.bestJumpDistanceM = jumpDist;
         this.justLandedDistanceM = jumpDist;
@@ -447,7 +474,7 @@ export class VehiclePhysics {
     }
 
     this.prevRampHeight = groundY;
-    this.prevRampSlope = rampSample.slope;
+    this.prevRampSlope = dirSlope;
 
     // 7) Suspension weight transfer (spring-damper pitch & roll + rough jungle bumps!)
     const isDirtTrail = spline.config.biome === 'jungle_dirt';

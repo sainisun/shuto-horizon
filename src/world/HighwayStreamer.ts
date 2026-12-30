@@ -200,10 +200,16 @@ export class HighwayStreamer {
     this.roadMat.needsUpdate = true;
   }
 
-  public update(playerS: number, playerPos: THREE.Vector3, aheadChunks: number, behindChunks: number): void {
+  public update(
+    playerS: number,
+    playerPos: THREE.Vector3,
+    aheadChunks: number,
+    behindChunks: number,
+    facingSign: 1 | -1 = 1
+  ): void {
     const centerChunk = Math.floor(playerS / CHUNK_LENGTH);
-    const minChunk = centerChunk - behindChunks;
-    const maxChunk = centerChunk + aheadChunks;
+    const minChunk = facingSign === 1 ? centerChunk - behindChunks : centerChunk - aheadChunks;
+    const maxChunk = facingSign === 1 ? centerChunk + aheadChunks : centerChunk + behindChunks;
 
     for (const [idx, entry] of this.chunks.entries()) {
       if (idx < minChunk || idx > maxChunk) {
@@ -212,7 +218,7 @@ export class HighwayStreamer {
         this.chunks.delete(idx);
       }
     }
-    this.spline.pruneBefore(minChunk);
+    this.spline.pruneBefore(minChunk, maxChunk);
 
     for (let idx = minChunk; idx <= maxChunk; idx++) {
       if (!this.chunks.has(idx)) {
@@ -224,7 +230,7 @@ export class HighwayStreamer {
 
     if (this.waterMesh) {
       this.waterMesh.position.x = playerPos.x;
-      this.waterMesh.position.z = playerPos.z - 220;
+      this.waterMesh.position.z = playerPos.z - 220 * facingSign;
     }
 
     this.heliTime += 0.016;

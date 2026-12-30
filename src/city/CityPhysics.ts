@@ -69,6 +69,13 @@ export class CityPhysics {
     this.syncTransform();
   }
 
+  public flipDirection(): void {
+    if (this.wrecked) return;
+    this.yaw += Math.PI;
+    this.speed = Math.max(0, Math.abs(this.speed) * 0.55);
+    this.syncTransform();
+  }
+
   public step(
     dt: number,
     input: InputState,
@@ -89,14 +96,14 @@ export class CityPhysics {
       this.nitro = Math.min(1.0, this.nitro + dt * (this.drifting ? 0.24 : 0.11) * this.nitroCapMult);
     }
 
-    // Reverse logic
+    // Reverse logic (snappy reverse up to ~80 km/h!)
     const wantsRev = !this.wrecked && brk > 0.2 && thr < 0.05 && this.speed <= 0.4;
     const maxSpeedMs = ((this.spec.topSpeedKmh * 0.78) * this.engineMult + (this.nitroActive ? 28 : 0)) / 3.6;
 
     let accel = 0;
     if (wantsRev || this.speed < -0.2) {
       this.gear = -1;
-      accel = thr > 0.1 ? 26 : brk > 0.1 ? -14 : 6;
+      accel = thr > 0.1 ? 30 : brk > 0.1 ? -18 : 6;
     } else {
       const drivePull = (24 + this.spec.stats.acceleration * 0.16) * this.engineMult * gripScale * this.gripMult;
       accel = (this.nitroActive ? Math.max(thr, 1) : thr) * drivePull + (this.nitroActive ? 14 : 0);
@@ -107,7 +114,7 @@ export class CityPhysics {
       this.gear = Math.max(1, Math.min(this.spec.gears, 1 + Math.floor(Math.abs(this.speed) / 14)));
     }
 
-    this.speed = THREE.MathUtils.clamp(this.speed + accel * dt, -14, maxSpeedMs + 8);
+    this.speed = THREE.MathUtils.clamp(this.speed + accel * dt, -22, maxSpeedMs + 8);
     if (Math.abs(this.speed) < 0.08 && thr < 0.05 && !wantsRev) this.speed = 0;
 
     // 360° Free Turning!
